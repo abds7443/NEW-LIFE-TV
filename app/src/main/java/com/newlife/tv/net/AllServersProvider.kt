@@ -28,6 +28,11 @@ import java.io.IOException
 class AllServersProvider(private val ctx: Context) : IptvProvider {
     override val profile: Profile = AllServers.profile()
 
+    private companion object {
+        /** "All" group / search across servers: at most this many items from each server (memory). */
+        const val PER_SERVER_ALL = 12_000
+    }
+
     /** Servers that answered when connecting, in the user's order. */
     private var servers: List<Profile> = emptyList()
 
@@ -83,7 +88,7 @@ class AllServersProvider(private val ctx: Context) : IptvProvider {
         if (categoryId == IptvProvider.ALL) return coroutineScope {
             servers.map { p ->
                 async {
-                    runCatching { provider(p.id).entries(kind, IptvProvider.ALL) }.getOrDefault(emptyList()).map { wrap(p.id, it) }
+                    runCatching { provider(p.id).entries(kind, IptvProvider.ALL) }.getOrDefault(emptyList()).take(PER_SERVER_ALL).map { wrap(p.id, it) }
                 }
             }.awaitAll().flatten()
         }

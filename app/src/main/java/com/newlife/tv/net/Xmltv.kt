@@ -28,7 +28,10 @@ object Xmltv {
     private val failed = ConcurrentHashMap<String, Long>()
     private val mutex = Mutex()
     private const val TTL = 6 * 3600_000L
-    private const val MAX_PROGRAMMES = 250_000
+    private const val MAX_PROGRAMMES = 90_000
+    /** Guides kept in memory at the same time (several servers are connected together). */
+    private const val MAX_GUIDES = 2
+    private const val MAX_DESC = 220
 
     fun clear() { cache.clear(); failed.clear() }
 
@@ -52,6 +55,12 @@ object Xmltv {
                 Http.client.newCall(Http.request(url, mapOf("User-Agent" to ua))).execute().use { r ->
                     if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
                     val body = r.body ?: throw IOException("empty")
+                    // free memory before reading a new guide: keep only the most recent ones
+                    while (cache.size >= MAX_GUIDES) {
+                        val oldest = cache.entries.minByOrNull { it.value.loadedAt }?.key ?: break
+                        cache.remove(oldest)
+                    }
+                    System.gc()
                     parse(body.byteStream()).also { cache[url] = it }
                 }
             } catch (e: Throwable) {
@@ -69,8 +78,8 @@ object Xmltv {
         val input: InputStream = if (b1 == 0x1f && b2 == 0x8b) GZIPInputStream(bis, 64 * 1024) else bis
 
         val now = System.currentTimeMillis()
-        val from = now - 3 * 24 * 3600_000L
-        val to = now + 2 * 24 * 3600_000L
+        val from = now - 2 * 24 * 3600_000L
+        val to = now + 36 * 3600_000L
         val byId = HashMap<String, MutableList<EpgProgram>>()
         val names = HashMap<String, String>()
 
@@ -97,7 +106,7 @@ object Xmltv {
                         title = ""; desc = ""
                     }
                     "title" -> if (progChannel.isNotEmpty() && title.isEmpty()) title = p.nextText()
-                    "desc" -> if (progChannel.isNotEmpty() && desc.isEmpty()) desc = p.nextText()
+                    "desc" -> if (progChannel.isNotEmpty() && desc.isEmpty()) desc = p.nextText().let { if (it.length > MAX_DESC) it.take(MAX_DESC) + "…" else it }
                 }
             } else if (event == XmlPullParser.END_TAG) {
                 when (p.name) {
@@ -105,7 +114,7 @@ object Xmltv {
                     "programme" -> {
                         if (progChannel.isNotEmpty() && stop > from && start < to && stop > start && kept < MAX_PROGRAMMES) {
                             kept++
-                            byId.getOrPut(progChannel) { ArrayList() }.add(EpgProgram("", title, desc, start, stop))
+                            byId.getOrPut(progChannel) { ArrayList() }.add(EpgProgram("", title.take(120), desc, start, stop))
                         }
                         progChannel = ""
                     }
