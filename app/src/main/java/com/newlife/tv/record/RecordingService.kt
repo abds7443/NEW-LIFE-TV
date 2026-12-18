@@ -234,5 +234,6 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         ProfileStore.init(context)
         RecordingScheduler.rescheduleAll(context)
+        ReminderReceiver.rescheduleAll(context)
     }
 }

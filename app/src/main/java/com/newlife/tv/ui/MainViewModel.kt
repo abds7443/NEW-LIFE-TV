@@ -27,6 +27,11 @@ import com.newlife.tv.net.IptvProvider
 import com.newlife.tv.net.ProviderFactory
 import com.newlife.tv.net.ProviderPool
 import com.newlife.tv.data.Favorite
+import com.newlife.tv.data.AllServers
+import com.newlife.tv.data.WatchItem
+import com.newlife.tv.data.Reminder
+import com.newlife.tv.record.ReminderReceiver
+import android.net.Uri
 import com.newlife.tv.multi.MultiView
 import com.newlife.tv.multi.MultiViewActivity
 import com.newlife.tv.net.Session
@@ -63,7 +68,7 @@ sealed interface Screen {
 class PinRequest(val title: String, val admin: Boolean = false, val onSuccess: () -> Unit)
 
 enum class Section(val kind: ContentKind?) {
-    LIVE(ContentKind.LIVE), VOD(ContentKind.VOD), SERIES(ContentKind.SERIES), GUIDE(ContentKind.LIVE),
+    HOME(null), LIVE(ContentKind.LIVE), VOD(ContentKind.VOD), SERIES(ContentKind.SERIES), GUIDE(ContentKind.LIVE),
     FAVORITES(null), SEARCH(null), RECORDINGS(null), SPEED(null), ACCOUNT(null), SETTINGS(null)
 }
 
@@ -129,9 +134,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 account = info
                 ProfileStore.touch(profile.id)
                 resetContent()
-                favKeys = ProfileStore.favoriteKeys(profile.id)
+                favKeys = favKeysFor(profile.id)
                 stack.clear(); stack.add(Screen.Profiles); stack.add(Screen.Home)
-                selectSection(if (profile.type == ProfileType.ARCHIVE) Section.VOD else Section.LIVE)
+                homeRows.clear()
+                selectSection(Section.HOME)
                 afterConnect?.let { afterConnect = null; it() }
             } catch (e: CancellationException) {
                 throw e
@@ -173,6 +179,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 Session.provider = prov
                 ProviderPool.put(prov)
                 resetContent()
+                homeRows.clear()
                 selectSection(keep)
                 toast = L.t("تم التحديث", "Refreshed")
             } catch (e: CancellationException) {
@@ -210,6 +217,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ================================================================ content
     fun selectSection(s: Section) {
         section = s
+        if (s == Section.HOME) { loadHomeRows(); return }
         val kind = s.kind ?: return
         viewModelScope.launch {
             if (categories[kind] == null) {
@@ -282,10 +290,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ================================================================ favourites
     fun isFav(e: MediaEntry) = favKeys.contains(ProfileStore.keyOf(e))
 
+    /** Favourite keys as the current list shows them (in "all servers" mode ids carry their server). */
+    private fun favKeysFor(profileId: String): Set<String> =
+        if (profileId == AllServers.ID) allFavorites().map { "${it.entry.kind}|" + AllServers.wrap(it.profileId, it.entry.id) }.toSet()
+        else ProfileStore.favoriteKeys(profileId)
+
+    /** Server and original item for [e] ("all servers" mode stores favourites under their real server). */
+    private fun ownerOf(e: MediaEntry): Pair<String, MediaEntry>? {
+        val pid = activeProfile?.id ?: return null
+        return if (pid == AllServers.ID) AllServers.unwrap(e) else pid to e
+    }
+
     fun toggleFav(e: MediaEntry) {
-        val pid = activeProfile?.id ?: return
-        val added = ProfileStore.toggleFavorite(pid, e)
-        favKeys = ProfileStore.favoriteKeys(pid)
+        val (owner, inner) = ownerOf(e) ?: return
+        val added = ProfileStore.toggleFavorite(owner, inner)
+        favKeys = favKeysFor(activeProfile?.id ?: owner)
         toast = if (added) L.t("أضيفت إلى المفضلة", "Added to favorites") else L.t("أزيلت من المفضلة", "Removed from favorites")
     }
 
@@ -301,7 +320,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeFavorite(f: Favorite) {
         ProfileStore.toggleFavorite(f.profileId, f.entry)
-        activeProfile?.let { favKeys = ProfileStore.favoriteKeys(it.id) }
+        activeProfile?.let { favKeys = favKeysFor(it.id) }
         toast = L.t("أزيلت من المفضلة", "Removed from favorites")
     }
 
@@ -343,6 +362,134 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ================================================================ home page
+    /** Rows of the home page taken from the current server: "VOD", "SERIES", "LIVE". */
+    val homeRows = mutableStateMapOf<String, List<MediaEntry>>()
+
+    private fun loadHomeRows() {
+        val p = provider ?: return
+        for (kind in listOf(ContentKind.LIVE, ContentKind.VOD, ContentKind.SERIES)) {
+            if (homeRows.containsKey(kind.name)) continue
+            homeRows[kind.name] = emptyList()
+            viewModelScope.launch {
+                runCatching {
+                    val cats = categories[kind] ?: p.categories(kind).also { categories[kind] = it }
+                    val cat = visibleCategories(kind).firstOrNull { it.id != IptvProvider.ALL }?.id ?: IptvProvider.ALL
+                    val key = "$kind|$cat"
+                    val list = cache[key] ?: p.entries(kind, cat).also { cache[key] = it }
+                    homeRows[kind.name] = list.filter { visibleEntry(kind, it) }.take(30)
+                }
+            }
+        }
+    }
+
+    /** Movies and episodes in progress (all servers). */
+    fun continueWatching(all: List<WatchItem>): List<WatchItem> =
+        all.filter { it.entry.kind != ContentKind.LIVE && ProfileStore.profile(it.profileId) != null && kidsOk(it.entry.title) }
+
+    /** Channels watched recently (all servers). */
+    fun recentChannels(all: List<WatchItem>): List<WatchItem> =
+        all.filter { it.entry.kind == ContentKind.LIVE && ProfileStore.profile(it.profileId) != null && kidsOk(it.entry.title) }
+
+    fun removeHistory(w: WatchItem) { ProfileStore.removeHistory(w.key); toast = L.t("أزيل من القائمة", "Removed") }
+
+    /** Plays an item of "continue watching" / "recently watched" from its own server. */
+    fun playHistory(context: Context, w: WatchItem) {
+        val key = needsPinFor(w.profileId, w.series ?: w.entry)
+        if (key != null) { withUnlock(key, L.t("هذا العنصر مقفل", "This item is locked")) { playHistory(context, w) }; return }
+        viewModelScope.launch {
+            try {
+                toast = L.t("جارٍ الفتح…", "Opening…")
+                val st = ProfileStore.settings.value
+                val series = w.series
+                val req = if (series != null) {
+                    val p = ProviderPool.get(ctx, w.profileId)
+                    val season = p.seasons(series).firstOrNull { it.number == w.seasonNumber }
+                        ?: throw IllegalStateException(L.t("الموسم غير موجود", "Season not found"))
+                    val ep = season.episodes.firstOrNull { it.id == w.episodeId }
+                        ?: throw IllegalStateException(L.t("الحلقة غير موجودة", "Episode not found"))
+                    val r = p.resolveEpisode(series, season, ep)
+                    r.copy(userAgent = r.userAgent.ifBlank { p.playerUa })
+                } else ProviderPool.resolve(ctx, w.profileId, w.entry)
+                if (st.playerEngine == "external" || st.externalPlayer) { ExternalPlayer.open(context, req); return@launch }
+                if (w.entry.kind == ContentKind.LIVE) {
+                    val lives = recentChannels(ProfileStore.history.value).filter { needsPinFor(it.profileId, it.entry) == null || it.key == w.key }
+                    Session.zapList = lives.map { it.entry }
+                    Session.zapOwners = lives.map { it.profileId }
+                    PlayerActivity.start(context, req, w.entry, lives.indexOfFirst { it.key == w.key }, w.profileId)
+                } else {
+                    Session.zapList = emptyList(); Session.zapOwners = emptyList()
+                    PlayerActivity.start(context, req, if (series == null) w.entry else null, -1, w.profileId, w)
+                }
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                toast = L.t("تعذر التشغيل: ", "Cannot play: ") + ex.message
+            }
+        }
+    }
+
+    // ================================================================ all servers
+    /** Connects every saved server at once and shows their lists together. */
+    fun connectAllServers() {
+        if (ProfileStore.profiles.value.isEmpty()) { toast = L.t("أضف سيرفراً أولاً", "Add a server first"); return }
+        connect(AllServers.profile())
+    }
+
+    val isAllServers: Boolean get() = activeProfile?.id == AllServers.ID
+
+    // ================================================================ local files
+    /** Plays a video / audio file chosen from the device, a USB stick or a memory card. */
+    fun playLocal(context: Context, uri: Uri, name: String) {
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        Session.zapList = emptyList(); Session.zapOwners = emptyList()
+        val entry = MediaEntry(id = uri.toString(), title = name, kind = ContentKind.VOD, cmd = uri.toString())
+        PlayerActivity.start(context, PlayRequest(url = uri.toString(), title = name), entry, -1, null,
+            WatchItem("local", entry))
+    }
+
+    // ================================================================ kids mode
+    private val adultWords = Regex(
+        "\\b(adult|adults|xxx|18\\+|\\+18|porn|porno|sex|sexy|erotic|erotica|playboy|hot\\s?club|for\\s?adults)\\b|للكبار|كبار فقط|\\+١٨|اباحي|إباحي",
+        RegexOption.IGNORE_CASE)
+
+    private fun kidsOk(title: String) = !ProfileStore.settings.value.kidsMode || !adultWords.containsMatchIn(title)
+
+    fun setKidsMode(on: Boolean) {
+        val doIt = {
+            ProfileStore.updateSettings { it.copy(kidsMode = on) }
+            refreshParental()
+            homeRows.clear(); if (section == Section.HOME) loadHomeRows()
+            toast = if (on) L.t("👶 وضع الأطفال مفعّل", "👶 Kids mode on") else L.t("وضع الأطفال متوقف", "Kids mode off")
+        }
+        // turning it on is free, turning it off needs the parental PIN
+        if (on) doIt() else requireParental(L.t("الخروج من وضع الأطفال", "Leave kids mode")) { doIt() }
+    }
+
+    // ================================================================ reminders
+    fun addReminder(e: MediaEntry, program: EpgProgram) {
+        if (program.start <= System.currentTimeMillis()) { toast = L.t("البرنامج بدأ بالفعل", "The programme already started"); return }
+        val (owner, inner) = ownerOf(e) ?: return
+        val r = Reminder(
+            id = (owner + inner.id + program.start).hashCode(), profileId = owner, channel = inner,
+            title = program.title, start = program.start,
+        )
+        ProfileStore.addReminder(r)
+        ReminderReceiver.schedule(ctx, r)
+        toast = L.t("⏰ سيتم تذكيرك قبل البداية بدقيقتين: ", "⏰ Reminder set (2 min before): ") + "${L.hm(program.start)} ${program.title}"
+    }
+
+    fun hasReminder(e: MediaEntry, program: EpgProgram): Boolean {
+        val (owner, inner) = ownerOf(e) ?: return false
+        val id = (owner + inner.id + program.start).hashCode()
+        return ProfileStore.reminders.value.any { it.id == id }
+    }
+
+    fun cancelReminder(r: Reminder) {
+        ReminderReceiver.cancel(ctx, r)
+        ProfileStore.removeReminder(r.id)
+    }
+
     // ================================================================ multi-view
     /** Puts [e] (from server [profileId], default: the current one) in a multi-view window and opens it. */
     fun addToMultiView(context: Context, e: MediaEntry, profileId: String? = activeProfile?.id) {
@@ -370,7 +517,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             for (kind in ContentKind.entries) {
                 val key = "$kind|${IptvProvider.ALL}"
                 val all = cache[key] ?: runCatching { p.entries(kind, IptvProvider.ALL) }.getOrDefault(emptyList()).also { cache[key] = it }
-                out += all.filter { it.title.contains(q, ignoreCase = true) && !isCatHidden(kind, it.categoryId) }.take(300)
+                out += all.filter { it.title.contains(q, ignoreCase = true) && visibleEntry(kind, it) }.take(300)
             }
             searchResults = out
             searching = false
@@ -379,14 +526,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ================================================================ playback
-    private fun launchPlayer(context: Context, req: PlayRequest, entry: MediaEntry?, list: List<MediaEntry>) {
+    private fun launchPlayer(context: Context, req: PlayRequest, entry: MediaEntry?, list: List<MediaEntry>, watch: WatchItem? = null) {
         val st = ProfileStore.settings.value
         if (st.playerEngine == "external" || st.externalPlayer) {
             ExternalPlayer.open(context, req); return
         }
         Session.zapList = list.filter { needsPin(it) == null }
         Session.zapOwners = emptyList()
-        PlayerActivity.start(context, req, entry, if (entry == null) -1 else Session.zapList.indexOf(entry), activeProfile?.id)
+        PlayerActivity.start(context, req, entry, if (entry == null) -1 else Session.zapList.indexOf(entry), activeProfile?.id, watch)
     }
 
     fun play(context: Context, e: MediaEntry, list: List<MediaEntry> = listOf(e)) {
@@ -410,7 +557,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val req = p.resolveEpisode(series, season, ep)
-                launchPlayer(context, req, null, emptyList())
+                val (owner, innerSeries) = ownerOf(series) ?: (pid to series)
+                val epEntry = MediaEntry(
+                    id = "${innerSeries.id}:${ep.id}", title = "${series.title} — ${season.title} — ${ep.title}",
+                    logo = ep.image.ifBlank { series.logo }, kind = ContentKind.SERIES, plot = ep.plot,
+                )
+                launchPlayer(context, req, null, emptyList(),
+                    WatchItem(owner, epEntry, series = innerSeries, seasonNumber = season.number, episodeId = ep.id))
             } catch (ex: CancellationException) {
                 throw ex
             } catch (ex: Exception) {
@@ -594,7 +747,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun visibleEntry(kind: ContentKind, e: MediaEntry): Boolean =
-        !isCatHidden(kind, e.categoryId) &&
+        !isCatHidden(kind, e.categoryId) && kidsOk(e.title) &&
+            (!ProfileStore.settings.value.kidsMode || categories[kind]?.firstOrNull { it.id == e.categoryId }?.let { kidsOk(it.title) } != false) &&
             !(ProfileStore.settings.value.deadChannelMode == "hide" && health[ProfileStore.chKey(pid, e)] == false)
 
     private fun refreshParental() {
@@ -606,7 +760,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun isCatLocked(kind: ContentKind, id: String) = parental.locked.contains(catKey(kind, id))
     fun isCatHidden(kind: ContentKind, id: String) = id.isNotEmpty() && parental.hidden.contains(catKey(kind, id))
     fun isChLocked(e: MediaEntry) = parental.locked.contains(ProfileStore.chKey(pid, e)) || isCatLocked(e.kind, e.categoryId)
-    fun visibleCategories(kind: ContentKind) = categories[kind].orEmpty().filter { !isCatHidden(kind, it.id) }
+    fun visibleCategories(kind: ContentKind) = categories[kind].orEmpty().filter { !isCatHidden(kind, it.id) && kidsOk(it.title) }
 
     /** Same as [needsPin] for an item of any server. */
     private fun needsPinFor(profileId: String, e: MediaEntry): String? {

@@ -32,6 +32,14 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.EditText
+import android.os.ParcelFileDescriptor
+import com.newlife.tv.data.AllServers
+import com.newlife.tv.data.WatchItem
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.annotation.OptIn
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
@@ -93,13 +101,15 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_ENTRY = "entry"
         private const val EXTRA_INDEX = "index"
         private const val EXTRA_PROFILE = "profile"
+        private const val EXTRA_WATCH = "watch"
         const val ENGINE_EXO = "exo"
         const val ENGINE_VLC = "vlc"
         private const val START_TIMEOUT_MS = 20_000L
         private val gson = Gson()
 
-        fun start(ctx: Context, req: PlayRequest, entry: MediaEntry?, index: Int = -1, profileId: String? = null) {
+        fun start(ctx: Context, req: PlayRequest, entry: MediaEntry?, index: Int = -1, profileId: String? = null, watch: WatchItem? = null) {
             val i = Intent(ctx, PlayerActivity::class.java)
+                .putExtra(EXTRA_WATCH, watch?.let { gson.toJson(it) })
                 .putExtra(EXTRA_REQ, gson.toJson(req))
                 .putExtra(EXTRA_ENTRY, entry?.let { gson.toJson(it) })
                 .putExtra(EXTRA_INDEX, index)
@@ -123,6 +133,41 @@ class PlayerActivity : ComponentActivity() {
         fun setResize(idx: Int)
         fun videoSize(): Pair<Int, Int>
         fun tracks(kind: Int) // 0 = video, 1 = audio, 2 = subtitles
+        fun seekTo(ms: Long)
+        fun setSpeed(speed: Float)
+        /** false when the engine cannot do it (ExoPlayer has no audio / subtitle delay). */
+        fun setAudioDelay(ms: Long): Boolean
+        fun setSubtitleDelay(ms: Long): Boolean
+        fun addSubtitle(file: File): Boolean
+    }
+
+    /** What is being watched (movies / episodes: resume position; channels: recently watched). */
+    private var watch: WatchItem? = null
+    private var resumed = false
+    private var speed = 1f
+    private var audioDelayMs = 0L
+    private var subDelayMs = 0L
+    private var sleepJob: Job? = null
+    private var sleepAt = 0L
+    private var digits = ""
+    private var digitJob: Job? = null
+    /** Links prepared in advance for the neighbouring channels: zap position -> (time, link). */
+    private val prefetched = HashMap<Int, Pair<Long, PlayRequest>>()
+    private var prefetchJob: Job? = null
+
+    private val pickSubtitle = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = (uri.lastPathSegment ?: "sub").substringAfterLast('/').replace(Regex("[^\\w.\\-]"), "_")
+                    val ext = name.substringAfterLast('.', "srt").lowercase().takeIf { it.length in 2..4 } ?: "srt"
+                    val out = File(File(cacheDir, "subs").apply { mkdirs() }, "sub_${System.currentTimeMillis()}.$ext")
+                    contentResolver.openInputStream(uri)!!.use { inp -> out.outputStream().use { inp.copyTo(it) } }
+                    out
+                }.getOrNull()
+            }
+            applySubtitle(f)
+        }
     }
 
     /** Server of the item being played (may differ from the home screen's server). */
@@ -168,6 +213,8 @@ class PlayerActivity : ComponentActivity() {
     private var swipeAcc = 0f
     private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
+    /** VLC waits for its whole cache before starting: keep it short for fast channel changes. */
+    private val vlcCache get() = if (isLive) bufferMs.coerceIn(1000, 4000) else bufferMs.coerceIn(1500, 8000)
     private val bufferMs get() = (ProfileStore.settings.value.bufferSeconds.coerceIn(2, 120) * 1000).coerceAtLeast(2500)
     private val resizeNames get() = listOf(L.t("ملاءمة", "Fit"), L.t("ملء الشاشة", "Stretch"), L.t("تكبير", "Zoom"), L.t("عرض كامل", "Fit width"))
     private val isLive get() = req?.isLive == true || (entry?.kind == ContentKind.LIVE && req?.url?.startsWith("file") != true)
@@ -264,6 +311,7 @@ class PlayerActivity : ComponentActivity() {
         add("-10s") { engine?.seekBy(-10_000) }
         add("+10s") { engine?.seekBy(10_000) }
         engineButton = add("VLC") { switchEngine() }
+        add(L.t("⚙ المزيد", "⚙ More")) { moreDialog() }
         add(L.t("خيارات", "Options")) { optionsDialog() }
         add(L.t("الجودة", "Quality")) { engine?.tracks(0) }
         add(L.t("الصوت", "Audio")) { engine?.tracks(1) }
@@ -304,6 +352,11 @@ class PlayerActivity : ComponentActivity() {
         entry = intent.getStringExtra(EXTRA_ENTRY)?.let { gson.fromJson(it, MediaEntry::class.java) }
         index = intent.getIntExtra(EXTRA_INDEX, -1)
         prov = ProviderPool.peek(intent.getStringExtra(EXTRA_PROFILE)) ?: Session.provider
+        saveWatch()
+        watch = intent.getStringExtra(EXTRA_WATCH)?.let { gson.fromJson(it, WatchItem::class.java) }
+            ?: entry?.takeIf { it.kind != ContentKind.LIVE }?.let { e -> realOwner(e)?.let { (pid, inner) -> WatchItem(pid, inner) } }
+        resumed = false; speed = 1f; audioDelayMs = 0; subDelayMs = 0
+        prefetched.clear()
         failTried.clear()
         newSession()
         startPlayback(r, null)
@@ -315,13 +368,31 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---------------------------------------------------------------- playback
-    private fun preferredEngine(): String =
-        if (ProfileStore.settings.value.playerEngine == ENGINE_VLC) ENGINE_VLC else ENGINE_EXO
+    private fun preferredEngine(r: PlayRequest): String {
+        val mode = ProfileStore.settings.value.playerEngine
+        return when {
+            mode == ENGINE_VLC -> ENGINE_VLC
+            mode == ENGINE_EXO -> ENGINE_EXO
+            needsVlc(r.url) || needsVlc(r.title) -> ENGINE_VLC
+            else -> ENGINE_EXO
+        }
+    }
+
+    /** Formats / protocols ExoPlayer does not open: they go straight to VLC (no waiting for a failure). */
+    private fun needsVlc(url: String): Boolean {
+        val u = url.lowercase().trim()
+        val scheme = u.substringBefore("://", "")
+        if (scheme in setOf("mms", "mmsh", "mmst", "udp", "rtp", "smb", "ftp", "sftp", "srt", "dvb", "bluray", "dvd")) return true
+        val path = u.substringBefore('?').substringBefore('#')
+        val ext = path.substringAfterLast('/').substringAfterLast('.', "")
+        return ext in setOf("avi", "wmv", "asf", "flv", "f4v", "rm", "rmvb", "vob", "divx", "xvid", "mpg", "mpeg", "m2v",
+            "ogm", "3g2", "dv", "wtv", "dvr-ms", "iso", "mxf", "nsv", "ram", "amv", "m2p", "ps", "evo", "ape", "wv", "dts", "ac3", "mka")
+    }
 
     private fun startPlayback(r: PlayRequest, kind: String?) {
         req = r
         ready = false
-        val k = kind ?: preferredEngine()
+        val k = kind ?: preferredEngine(r)
         engine?.release()
         engine = null
         container.removeAllViews()
@@ -363,6 +434,79 @@ class PlayerActivity : ComponentActivity() {
         startJob?.cancel()
         spinner.visibility = View.GONE
         updateInfo()
+        if (speed != 1f) engine?.setSpeed(speed)
+        if (audioDelayMs != 0L) engine?.setAudioDelay(audioDelayMs)
+        if (subDelayMs != 0L) engine?.setSubtitleDelay(subDelayMs)
+        resumeIfSaved()
+        rememberChannel()
+        prefetchNeighbours()
+    }
+
+    /** Server and original entry of [e] (entries of the "all servers" mode carry their server in the id). */
+    private fun realOwner(e: MediaEntry): Pair<String, MediaEntry>? {
+        val pid = prov?.profile?.id ?: return null
+        return if (pid == AllServers.ID) AllServers.unwrap(e) else pid to e
+    }
+
+    private fun resumeIfSaved() {
+        if (resumed || isLive) return
+        resumed = true
+        val w = watch ?: return
+        if (!ProfileStore.settings.value.resumePlayback) return
+        val saved = ProfileStore.findHistory(w.key) ?: return
+        if (saved.position < 30_000 || (saved.duration > 0 && saved.position > saved.duration * 0.95)) return
+        engine?.seekTo(saved.position)
+        Toast.makeText(this, L.t("استئناف من ", "Resuming from ") + fmt(saved.position) +
+            L.t(" — للبدء من البداية: زر ⏮ البداية", " — to restart: ⏮ Start button"), Toast.LENGTH_LONG).show()
+    }
+
+    /** Remembers how far a movie / episode was watched (for "continue watching"). */
+    private fun saveWatch() {
+        val w = watch ?: return
+        val eng = engine ?: return
+        if (isLive || !ready) return
+        val dur = eng.duration(); val pos = eng.position()
+        if (dur < 60_000 || pos < 5_000) return
+        ProfileStore.putHistory(w.copy(position = pos, duration = dur))
+    }
+
+    private fun rememberChannel() {
+        val e = entry ?: return
+        if (!isLive || e.kind != ContentKind.LIVE) return
+        val (pid, inner) = realOwner(e) ?: return
+        ProfileStore.putHistory(WatchItem(pid, inner))
+    }
+
+    // ------------------------------------------------------------------ fast zapping
+    /** Prepares the links of the previous / next channels so zapping starts at once. */
+    private fun prefetchNeighbours() {
+        if (!isLive || !ProfileStore.settings.value.fastZap) return
+        val list = Session.zapList
+        if (list.size < 2) return
+        val pos = currentZapPos().takeIf { it >= 0 } ?: return
+        prefetchJob?.cancel()
+        prefetchJob = lifecycleScope.launch {
+            for (d in intArrayOf(1, -1)) {
+                val i = ((pos + d) % list.size + list.size) % list.size
+                val owner = Session.zapOwners.getOrNull(i)
+                val p = (if (owner != null) ProviderPool.peek(owner) else prov) ?: continue
+                // Stalker links carry short-lived tokens: always asked at the moment of zapping
+                if (p.profile.type == com.newlife.tv.data.ProfileType.STALKER) continue
+                if (p.profile.id == AllServers.ID) {
+                    val realPid = AllServers.owner(list[i].id)
+                    if (realPid == null || ProfileStore.profile(realPid)?.type == com.newlife.tv.data.ProfileType.STALKER) continue
+                }
+                val r = runCatching {
+                    if (owner != null) ProviderPool.resolve(this@PlayerActivity, owner, list[i]) else p.resolve(list[i])
+                }.getOrNull() ?: continue
+                prefetched[i] = System.currentTimeMillis() to r
+            }
+        }
+    }
+
+    private fun takePrefetched(i: Int): PlayRequest? {
+        val (t, r) = prefetched.remove(i) ?: return null
+        return if (System.currentTimeMillis() - t < 45_000) r else null
     }
 
     private fun onBuffering(buffering: Boolean) {
@@ -602,6 +746,15 @@ class PlayerActivity : ComponentActivity() {
             hideZapJob?.cancel()
             hideZapJob = lifecycleScope.launch { delay(2500); zapInfo.visibility = View.GONE }
         }
+        val ready0 = takePrefetched(i)
+        if (ready0 != null) {
+            saveWatch()
+            if (owner != null) ProviderPool.peek(owner)?.let { prov = it }
+            entry = e; index = i
+            newSession()
+            startPlayback(ready0, null)
+            return
+        }
         lifecycleScope.launch {
             val result = runCatching {
                 if (owner != null) {
@@ -677,9 +830,154 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE -> { showOverlay(); return true }
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> { togglePlay(); return true }
                 KeyEvent.KEYCODE_PROG_RED -> { recordDialog(); return true }
+                KeyEvent.KEYCODE_PROG_GREEN -> { moreDialog(); return true }
+                KeyEvent.KEYCODE_CAPTIONS -> { engine?.tracks(2); return true }
             }
+            if (live && key >= KeyEvent.KEYCODE_0 && key <= KeyEvent.KEYCODE_9) { typeDigit(key - KeyEvent.KEYCODE_0); return true }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** Channel number typed on the remote: jumps to it after a short pause. */
+    private fun typeDigit(d: Int) {
+        if (digits.length >= 5) digits = ""
+        digits += d
+        zapInfo.text = "▶ $digits"
+        zapInfo.visibility = View.VISIBLE
+        digitJob?.cancel()
+        digitJob = lifecycleScope.launch {
+            delay(1600)
+            val n = digits.toIntOrNull(); digits = ""
+            val list = Session.zapList
+            val i = if (n == null) -1 else list.indexOfFirst { it.number == n }.takeIf { it >= 0 } ?: (n - 1).takeIf { it in list.indices } ?: -1
+            if (i >= 0) { failTried.clear(); openZap(i, showName = true) }
+            else {
+                zapInfo.text = L.t("لا توجد قناة بهذا الرقم", "No channel with this number")
+                hideZapJob?.cancel()
+                hideZapJob = lifecycleScope.launch { delay(1500); zapInfo.visibility = View.GONE }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ more options
+    private fun moreDialog() {
+        val labels = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
+        fun opt(label: String, action: () -> Unit) { labels += label; actions += action }
+        if (!isLive) opt(L.t("⏩ سرعة التشغيل", "⏩ Playback speed") + " (${speed}x)") { speedDialog() }
+        opt(L.t("💬 إضافة ترجمة من ملف (SRT / ASS / VTT)", "💬 Load subtitle file (SRT / ASS / VTT)")) { pickSubtitle.launch("*/*") }
+        opt(L.t("🌐 إضافة ترجمة من رابط", "🌐 Load subtitle from a link")) { subtitleUrlDialog() }
+        opt(L.t("⏱ تأخير الترجمة", "⏱ Subtitle delay") + " ($subDelayMs ms)") { delayDialog(subtitle = true) }
+        opt(L.t("🎵 تأخير الصوت", "🎵 Audio delay") + " ($audioDelayMs ms)") { delayDialog(subtitle = false) }
+        opt(if (sleepJob?.isActive == true) L.t("😴 مؤقت النوم: ", "😴 Sleep timer: ") + L.hm(sleepAt) else L.t("😴 مؤقت النوم", "😴 Sleep timer")) { sleepDialog() }
+        if (!isLive) opt(L.t("⏮ من البداية", "⏮ From the start")) { engine?.seekTo(0) }
+        opt(L.t("ℹ معلومات البث", "ℹ Stream info")) { streamInfo() }
+        AlertDialog.Builder(this)
+            .setTitle(L.t("المزيد", "More"))
+            .setItems(labels.toTypedArray()) { _, i -> actions[i]() }
+            .setNegativeButton(L.t("إغلاق", "Close"), null)
+            .show()
+    }
+
+    private fun speedDialog() {
+        val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+        AlertDialog.Builder(this)
+            .setTitle(L.t("سرعة التشغيل", "Playback speed"))
+            .setItems(speeds.map { "${it}x" + if (it == speed) "  ✓" else "" }.toTypedArray()) { _, i ->
+                speed = speeds[i]; engine?.setSpeed(speed); showOsd("⏩ ${speed}x")
+            }
+            .show()
+    }
+
+    private fun delayDialog(subtitle: Boolean) {
+        val steps = longArrayOf(-2000, -1000, -500, -250, -100, 0, 100, 250, 500, 1000, 2000)
+        val cur = if (subtitle) subDelayMs else audioDelayMs
+        AlertDialog.Builder(this)
+            .setTitle(if (subtitle) L.t("تأخير الترجمة (ms)", "Subtitle delay (ms)") else L.t("تأخير الصوت (ms)", "Audio delay (ms)"))
+            .setItems(steps.map { (if (it > 0) "+" else "") + "$it ms" + if (it == cur) "  ✓" else "" }.toTypedArray()) { _, i ->
+                val v = steps[i]
+                val ok = if (subtitle) engine?.setSubtitleDelay(v) else engine?.setAudioDelay(v)
+                if (ok == true) {
+                    if (subtitle) subDelayMs = v else audioDelayMs = v
+                    showOsd((if (subtitle) "💬 " else "🎵 ") + "$v ms")
+                } else {
+                    Toast.makeText(this, L.t("هذه الخاصية متاحة في مشغل VLC — جارٍ التحويل إليه", "Available in VLC — switching to it"), Toast.LENGTH_LONG).show()
+                    if (subtitle) subDelayMs = v else audioDelayMs = v
+                    req?.let { r -> tried.clear(); startPlayback(r, ENGINE_VLC) }
+                }
+            }
+            .show()
+    }
+
+    private fun subtitleUrlDialog() {
+        val input = EditText(this).apply { hint = "https://…/subtitle.srt"; setSingleLine() }
+        AlertDialog.Builder(this)
+            .setTitle(L.t("رابط ملف الترجمة", "Subtitle file link"))
+            .setView(input)
+            .setPositiveButton(L.t("تحميل", "Load")) { _, _ ->
+                val url = input.text.toString().trim()
+                if (!url.startsWith("http")) return@setPositiveButton
+                lifecycleScope.launch {
+                    val f = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val ext = url.substringBefore('?').substringAfterLast('.', "srt").lowercase().takeIf { it.length in 2..4 } ?: "srt"
+                            val out = File(File(cacheDir, "subs").apply { mkdirs() }, "sub_${System.currentTimeMillis()}.$ext")
+                            Http.client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { resp ->
+                                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                                out.writeBytes(resp.body!!.bytes())
+                            }
+                            out
+                        }.getOrNull()
+                    }
+                    applySubtitle(f)
+                }
+            }
+            .setNegativeButton(L.t("إلغاء", "Cancel"), null)
+            .show()
+    }
+
+    private fun applySubtitle(f: File?) {
+        if (f == null || f.length() == 0L) {
+            Toast.makeText(this, L.t("تعذر تحميل ملف الترجمة", "Could not load the subtitle file"), Toast.LENGTH_LONG).show(); return
+        }
+        val ok = engine?.addSubtitle(f) == true
+        Toast.makeText(this, if (ok) L.t("تمت إضافة الترجمة ✓", "Subtitle added ✓") else L.t("المشغل لم يقبل ملف الترجمة", "The player refused the subtitle file"), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun sleepDialog() {
+        val mins = intArrayOf(0, 15, 30, 45, 60, 90, 120, 180)
+        AlertDialog.Builder(this)
+            .setTitle(L.t("إيقاف التشغيل بعد", "Stop playback after"))
+            .setItems(mins.map { if (it == 0) L.t("إلغاء المؤقت", "Cancel timer") else L.t("$it دقيقة", "$it min") }.toTypedArray()) { _, i ->
+                sleepJob?.cancel()
+                val m = mins[i]
+                if (m == 0) { Toast.makeText(this, L.t("أُلغي مؤقت النوم", "Sleep timer cancelled"), Toast.LENGTH_SHORT).show(); return@setItems }
+                sleepAt = System.currentTimeMillis() + m * 60_000L
+                sleepJob = lifecycleScope.launch {
+                    delay(m * 60_000L - 60_000L)
+                    Toast.makeText(this@PlayerActivity, L.t("سيتوقف التشغيل بعد دقيقة 😴", "Playback stops in one minute 😴"), Toast.LENGTH_LONG).show()
+                    delay(60_000L)
+                    saveWatch()
+                    engine?.setPlaying(false)
+                    finish()
+                }
+                showOsd("😴 " + L.hm(sleepAt))
+            }
+            .show()
+    }
+
+    private fun streamInfo() {
+        val r = req ?: return
+        val (w, h) = engine?.videoSize() ?: (0 to 0)
+        val text = buildString {
+            append(L.t("المشغل: ", "Engine: ")).append(engine?.name ?: "-").append("\n")
+            if (h > 0) append(L.t("الدقة: ", "Resolution: ")).append("${w}×$h ${L.quality(h)}").append("\n")
+            prov?.profile?.let { append(L.t("السيرفر: ", "Server: ")).append(it.displayName()).append("\n") }
+            append("User-Agent: ").append(r.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }.take(80)).append("\n")
+            append(L.t("الرابط: ", "Link: ")).append(r.url.take(200))
+        }
+        AlertDialog.Builder(this).setTitle(L.t("معلومات البث", "Stream info")).setMessage(text)
+            .setPositiveButton(L.t("إغلاق", "Close"), null).show()
     }
 
     /** Always-visible clock + date (hidden under the controls bar and in PiP). */
@@ -751,8 +1049,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun toggleFav() {
-        val e = entry ?: return
-        val pid = prov?.profile?.id ?: return
+        val (pid, e) = realOwner(entry ?: return) ?: return
         val added = ProfileStore.toggleFavorite(pid, e)
         Toast.makeText(this, if (added) L.t("أضيفت إلى المفضلة", "Added to favorites") else L.t("أزيلت من المفضلة", "Removed from favorites"), Toast.LENGTH_SHORT).show()
     }
@@ -824,11 +1121,13 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        saveWatch()
         if (!inPip()) engine?.setPlaying(false)
     }
 
     override fun onDestroy() {
-        startJob?.cancel(); keepAliveJob?.cancel()
+        saveWatch()
+        startJob?.cancel(); keepAliveJob?.cancel(); sleepJob?.cancel(); prefetchJob?.cancel()
         errorDialog?.dismiss()
         engine?.release()
         engine = null
@@ -892,7 +1191,10 @@ class PlayerActivity : ComponentActivity() {
                     when (state) {
                         Player.STATE_READY -> { onBuffering(false); onReady() }
                         Player.STATE_BUFFERING -> onBuffering(true)
-                        Player.STATE_ENDED -> if (isLive) onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
+                        Player.STATE_ENDED -> {
+                            if (isLive) onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
+                            else watch?.let { w -> val d = duration(); if (d > 0) ProfileStore.putHistory(w.copy(position = d, duration = d)) }
+                        }
                         else -> Unit
                     }
                 }
@@ -935,6 +1237,30 @@ class PlayerActivity : ComponentActivity() {
         override fun duration() = p?.duration?.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
         override fun setResize(idx: Int) { pv.resizeMode = modes[idx.coerceIn(0, modes.size - 1)] }
         override fun videoSize(): Pair<Int, Int> = p?.videoSize?.let { it.width to it.height } ?: (0 to 0)
+        override fun seekTo(ms: Long) { p?.seekTo(ms.coerceAtLeast(0)) }
+        override fun setSpeed(speed: Float) { p?.setPlaybackSpeed(speed) }
+        override fun setAudioDelay(ms: Long) = ms == 0L
+        override fun setSubtitleDelay(ms: Long) = ms == 0L
+
+        override fun addSubtitle(file: File): Boolean {
+            val player = p ?: return false
+            val cur = player.currentMediaItem ?: return false
+            val mime = when (file.extension.lowercase()) {
+                "ass", "ssa" -> MimeTypes.TEXT_SSA
+                "vtt" -> MimeTypes.TEXT_VTT
+                "ttml", "dfxp", "xml" -> MimeTypes.APPLICATION_TTML
+                else -> MimeTypes.APPLICATION_SUBRIP
+            }
+            val sub = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+                .setMimeType(mime).setLanguage("und").setSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED).build()
+            val pos = player.currentPosition
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage("und").build()
+            player.setMediaItem(cur.buildUpon().setSubtitleConfigurations(listOf(sub)).build(), pos)
+            player.prepare()
+            player.playWhenReady = true
+            return true
+        }
 
         override fun tracks(kind: Int) {
             val player = p ?: return
@@ -953,14 +1279,15 @@ class PlayerActivity : ComponentActivity() {
         private val layout = VLCVideoLayout(this@PlayerActivity)
         private val libVlc = LibVLC(this@PlayerActivity, arrayListOf(
             "--http-reconnect",
-            "--network-caching=$bufferMs",
-            "--live-caching=$bufferMs",
+            "--network-caching=$vlcCache",
+            "--live-caching=$vlcCache",
             "--avcodec-skiploopfilter=1",
             "--audio-time-stretch",
             "--no-stats",
         ))
         private val mp = MediaPlayer(libVlc)
         private var attached = false
+        private var pfd: ParcelFileDescriptor? = null
         override val view: View get() = layout
 
         private val scales = arrayOf(
@@ -977,14 +1304,22 @@ class PlayerActivity : ComponentActivity() {
                         MediaPlayer.Event.Buffering -> onBuffering(ev.buffering < 100f && !ready)
                         MediaPlayer.Event.Vout -> runCatching { val (w, h) = videoSize(); if (w > 0) onVideoSize(w, h) }
                         MediaPlayer.Event.EncounteredError -> onEngineError(L.t("VLC لم يستطع فتح البث", "VLC could not open the stream"), false)
-                        MediaPlayer.Event.EndReached -> if (isLive) onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
+                        MediaPlayer.Event.EndReached -> {
+                            if (isLive) onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
+                            else watch?.let { w -> val d = duration(); if (d > 0) ProfileStore.putHistory(w.copy(position = d, duration = d)) }
+                        }
                         else -> Unit
                     }
                 }
             })
-            val media = Media(libVlc, Uri.parse(r.url))
+            val uri = Uri.parse(r.url)
+            val media = if (uri.scheme == "content") {
+                // local file chosen from the device / USB: VLC reads it through a file descriptor
+                pfd = contentResolver.openFileDescriptor(uri, "r")
+                Media(libVlc, pfd!!.fileDescriptor)
+            } else Media(libVlc, uri)
             media.setHWDecoderEnabled(true, false)
-            media.addOption(":network-caching=$bufferMs")
+            media.addOption(":network-caching=$vlcCache")
             media.addOption(":http-user-agent=" + r.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA })
             r.headers["Referer"]?.let { media.addOption(":http-referrer=$it") }
             mp.setMedia(media)
@@ -998,7 +1333,14 @@ class PlayerActivity : ComponentActivity() {
             runCatching { if (attached) mp.detachViews() }
             runCatching { mp.release() }
             runCatching { libVlc.release() }
+            runCatching { pfd?.close() }
         }
+
+        override fun seekTo(ms: Long) { if (mp.isSeekable) mp.setTime(ms.coerceAtLeast(0)) }
+        override fun setSpeed(speed: Float) { mp.setRate(speed) }
+        override fun setAudioDelay(ms: Long): Boolean = mp.setAudioDelay(ms * 1000)
+        override fun setSubtitleDelay(ms: Long): Boolean = mp.setSpuDelay(ms * 1000)
+        override fun addSubtitle(file: File): Boolean = runCatching { mp.addSlave(0, Uri.fromFile(file), true) }.getOrDefault(false)
 
         override fun setPlaying(play: Boolean) { if (play) mp.play() else mp.pause() }
         override fun isPlaying() = mp.isPlaying

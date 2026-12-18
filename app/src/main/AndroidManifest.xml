@@ -72,6 +72,7 @@
         </provider>
 
         <receiver android:name=".record.RecordingAlarmReceiver" android:exported="false" />
+        <receiver android:name=".record.ReminderReceiver" android:exported="false" />
         <receiver android:name=".record.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

@@ -132,7 +132,56 @@ data class AppSettings(
     val recordStorageIndex: Int = 0,
     val bufferSeconds: Int = 15,
     val resizeMode: Int = 0,
+    /** Colour theme (index in [Themes]). */
+    val theme: Int = 0,
+    /** Kids mode: adult groups hidden, leaving it needs the parental PIN. */
+    val kidsMode: Boolean = false,
+    /** Resume movies and episodes where they were left. */
+    val resumePlayback: Boolean = true,
+    /** Prepare the next/previous channel links in advance for faster zapping. */
+    val fastZap: Boolean = true,
 )
+
+/** Something being watched: used for "continue watching" (movies, episodes) and "recently watched" channels. */
+data class WatchItem(
+    val profileId: String = "",
+    val entry: MediaEntry = MediaEntry(),
+    /** For an episode: its series, season number and episode id (entry then describes the episode). */
+    val series: MediaEntry? = null,
+    val seasonNumber: Int = 0,
+    val episodeId: String = "",
+    val position: Long = 0L,
+    val duration: Long = 0L,
+    val updated: Long = 0L,
+) {
+    val key: String get() = profileId + "|" + (series?.id?.let { "S$it|$seasonNumber|$episodeId" } ?: "${entry.kind}|${entry.id}")
+    val progress: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+}
+
+/** A reminder set on a programme of the TV guide. */
+data class Reminder(
+    val id: Int = 0,
+    val profileId: String = "",
+    val channel: MediaEntry = MediaEntry(),
+    val title: String = "",
+    val start: Long = 0L,
+)
+
+/** "All servers" mode: a virtual subscription that shows every server's lists together. */
+object AllServers {
+    const val ID = "__all__"
+    /** Separator between the server id and the original id inside the merged lists. */
+    const val SEP = "§"
+    fun profile() = Profile(id = ID, type = ProfileType.M3U, nickname = L.t("🌐 كل السيرفرات", "🌐 All servers"))
+    fun wrap(profileId: String, id: String) = profileId + SEP + id
+    fun owner(id: String): String? = if (id.contains(SEP)) id.substringBefore(SEP) else null
+    fun inner(id: String): String = if (id.contains(SEP)) id.substringAfter(SEP) else id
+    /** The original entry (as its own server knows it) and its server id. */
+    fun unwrap(e: MediaEntry): Pair<String, MediaEntry>? {
+        val owner = owner(e.id) ?: return null
+        return owner to e.copy(id = inner(e.id), categoryId = inner(e.categoryId))
+    }
+}
 
 data class Favorite(val profileId: String = "", val entry: MediaEntry = MediaEntry())
 

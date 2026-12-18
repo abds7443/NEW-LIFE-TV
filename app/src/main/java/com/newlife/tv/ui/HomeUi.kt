@@ -40,6 +40,13 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Public
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.newlife.tv.data.WatchItem
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Movie
@@ -101,6 +108,7 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 private fun sectionIcon(s: Section): ImageVector = when (s) {
+    Section.HOME -> Icons.Filled.Home
     Section.LIVE -> Icons.Filled.LiveTv
     Section.VOD -> Icons.Filled.Movie
     Section.SERIES -> Icons.Filled.VideoLibrary
@@ -114,6 +122,7 @@ private fun sectionIcon(s: Section): ImageVector = when (s) {
 }
 
 private fun sectionLabel(s: Section): String = when (s) {
+    Section.HOME -> L.t("الرئيسية", "Home")
     Section.LIVE -> L.t("البث المباشر", "Live TV")
     Section.VOD -> L.t("الأفلام", "Movies (VOD)")
     Section.SERIES -> L.t("المسلسلات", "TV Series")
@@ -167,6 +176,8 @@ fun HomeScreen(vm: MainViewModel) {
             Spacer(Modifier.height(10.dp))
             val railCtx = LocalContext.current
             RailItem(Icons.Filled.GridView, L.t("شاشات متعددة", "Multi-view"), false) { vm.openMultiView(railCtx) }
+            if (!vm.isAllServers && ProfileStore.profiles.value.size > 1)
+                RailItem(Icons.Filled.Public, L.t("كل السيرفرات", "All servers"), false) { vm.connectAllServers() }
             RailItem(Icons.Filled.Spa, L.t("استرخاء", "Relax"), false) { vm.push(Screen.Relax(sleep = false)) }
             RailItem(Icons.Filled.Bedtime, L.t("النوم العميق", "Deep sleep"), false) { vm.push(Screen.Relax(sleep = true)) }
             RailItem(Icons.Filled.Refresh, L.t("تحديث", "Refresh"), false) { vm.refresh() }
@@ -207,6 +218,7 @@ fun HomeScreen(vm: MainViewModel) {
             if (vm.loading || vm.connecting) LinearProgressIndicator(Modifier.fillMaxWidth())
             Box(Modifier.fillMaxSize()) {
                 when (vm.section) {
+                    Section.HOME -> HomeSection(vm)
                     Section.LIVE -> LiveSection(vm)
                     Section.VOD -> PosterSection(vm, ContentKind.VOD)
                     Section.SERIES -> PosterSection(vm, ContentKind.SERIES)
@@ -730,9 +742,135 @@ private fun ProgramRow(vm: MainViewModel, ch: MediaEntry, p: EpgProgram) {
                     if (ch.catchupDays > 0) NButton(L.t("من البداية", "From start"), Icons.Filled.History) { vm.playCatchup(ctx, ch, p) }
                 }
                 p.isPast -> if (ch.catchupDays > 0) NButton(L.t("مشاهدة الإعادة", "Watch catch-up"), Icons.Filled.History) { vm.playCatchup(ctx, ch, p) }
-                else -> if (canRecord) NButton(L.t("جدولة تسجيل", "Schedule recording"), Icons.Filled.Schedule) { vm.scheduleRecording(ch, p) }
+                else -> {
+                    val reminders by ProfileStore.reminders.collectAsState()
+                    val has = remember(reminders, p) { vm.hasReminder(ch, p) }
+                    if (has) Badge("⏰ " + L.t("تذكير مضبوط", "Reminder set"), Palette.Gold)
+                    else NButton(L.t("ذكّرني", "Remind me"), Icons.Filled.Alarm) { vm.addReminder(ch, p) }
+                    if (canRecord) NButton(L.t("جدولة تسجيل", "Schedule recording"), Icons.Filled.Schedule) { vm.scheduleRecording(ch, p) }
+                }
             }
         }
+    }
+}
+
+// ============================================================================ home page
+
+/** Netflix-style home: continue watching, recent channels, favourites of all servers and samples of this server. */
+@Composable
+private fun HomeSection(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val history by ProfileStore.history.collectAsState()
+    val favs by ProfileStore.favorites.collectAsState()
+    val cont = remember(history) { vm.continueWatching(history) }
+    val recent = remember(history) { vm.recentChannels(history) }
+    val allFavs = remember(favs) { vm.allFavorites() }
+    var menu by remember { mutableStateOf<WatchItem?>(null) }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+        if (vm.isAllServers) item {
+            Text(L.t("🌐 وضع كل السيرفرات: المجموعات تظهر باسم سيرفرها، والمفضلة والتنقل يشملان الجميع",
+                "🌐 All-servers mode: groups show their server name; favourites and zapping cover them all"),
+                color = Palette.Gold, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+        }
+        if (cont.isNotEmpty()) item {
+            HomeRowTitle(L.t("▶ متابعة المشاهدة", "▶ Continue watching"))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(cont) { w ->
+                    PosterCard(w.entry.title, w.entry.logo, w.progress, sub = vm.serverName(w.profileId),
+                        onLong = { menu = w }) { vm.playHistory(ctx, w) }
+                }
+            }
+        }
+        if (recent.isNotEmpty()) item {
+            HomeRowTitle(L.t("📺 شوهد مؤخراً", "📺 Recently watched"))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(recent) { w ->
+                    ChannelCard(w.entry.title, w.entry.logo, vm.serverName(w.profileId), onLong = { menu = w }) { vm.playHistory(ctx, w) }
+                }
+            }
+        }
+        if (allFavs.isNotEmpty()) item {
+            HomeRowTitle(L.t("⭐ المفضلة (كل السيرفرات)", "⭐ Favourites (all servers)"))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(allFavs) { f ->
+                    if (f.entry.kind == ContentKind.LIVE) ChannelCard(f.entry.title, f.entry.logo, vm.serverName(f.profileId)) { vm.playFavorite(ctx, f, allFavs) }
+                    else PosterCard(f.entry.title, f.entry.logo, 0f, sub = vm.serverName(f.profileId)) { vm.playFavorite(ctx, f, allFavs) }
+                }
+            }
+        }
+        for ((kind, title, sec) in listOf(
+            Triple(ContentKind.LIVE, L.t("📡 قنوات", "📡 Channels"), Section.LIVE),
+            Triple(ContentKind.VOD, L.t("🎬 أفلام", "🎬 Movies"), Section.VOD),
+            Triple(ContentKind.SERIES, L.t("🎞 مسلسلات", "🎞 Series"), Section.SERIES),
+        )) {
+            val row = vm.homeRows[kind.name].orEmpty()
+            if (row.isNotEmpty()) item(key = "row_" + kind.name) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    HomeRowTitle(title, Modifier.weight(1f))
+                    TextButton(onClick = { vm.selectSection(sec) }) { Text(L.t("عرض الكل ›", "See all ›")) }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(row) { e ->
+                        when (kind) {
+                            ContentKind.LIVE -> ChannelCard(e.title, e.logo, null, onLong = { vm.itemMenu = e }) { vm.play(ctx, e, row) }
+                            ContentKind.VOD -> PosterCard(e.title, e.logo, 0f, onLong = { vm.itemMenu = e }) { vm.vodDialog = e }
+                            ContentKind.SERIES -> PosterCard(e.title, e.logo, 0f, onLong = { vm.itemMenu = e }) { vm.openSeries(e) }
+                        }
+                    }
+                }
+            }
+        }
+        if (cont.isEmpty() && recent.isEmpty() && allFavs.isEmpty() && vm.homeRows.values.all { it.isEmpty() }) item {
+            Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                Text(L.t("ابدأ المشاهدة من البث المباشر أو الأفلام — ستظهر هنا قنواتك الأخيرة وما تتابعه",
+                    "Start watching from Live TV or Movies — your recent channels and progress will show here"), color = Palette.Text2)
+            }
+        }
+        item { Spacer(Modifier.height(30.dp)) }
+    }
+    menu?.let { w ->
+        AlertDialog(
+            onDismissRequest = { menu = null },
+            title = { Text(w.entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = { Text(vm.serverName(w.profileId), color = Palette.Text2) },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NButton(L.t("تشغيل", "Play"), Icons.Filled.PlayArrow, primary = true) { menu = null; vm.playHistory(ctx, w) }
+                    NButton(L.t("إزالة", "Remove"), Icons.Filled.Delete) { menu = null; vm.removeHistory(w) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { menu = null }) { Text(L.t("إغلاق", "Close")) } },
+        )
+    }
+}
+
+@Composable
+private fun HomeRowTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = modifier.padding(top = 14.dp, bottom = 6.dp))
+}
+
+@Composable
+private fun PosterCard(title: String, image: String, progress: Float, sub: String? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    Column(Modifier.width(128.dp).tvClick(onLongClick = onLong, onClick = onClick).padding(4.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Palette.Surface2)) {
+            Icon(Icons.Filled.Movie, null, tint = Palette.Text2, modifier = Modifier.align(Alignment.Center).size(32.dp))
+            if (image.isNotBlank()) AsyncImage(image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (progress > 0f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp))
+        }
+        Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+        if (sub != null) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 10.sp, color = Palette.Text2)
+    }
+}
+
+@Composable
+private fun ChannelCard(title: String, logo: String, sub: String?, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    Column(Modifier.width(150.dp).tvClick(onLongClick = onLong, onClick = onClick).padding(4.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Palette.Surface2), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.LiveTv, null, tint = Palette.Text2, modifier = Modifier.size(30.dp))
+            if (logo.isNotBlank()) AsyncImage(logo, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp))
+        }
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
+        if (sub != null) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 10.sp, color = Palette.Text2)
     }
 }
 
@@ -845,6 +983,21 @@ private fun SearchSection(vm: MainViewModel) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Field(L.t("ابحث في القنوات والأفلام والمسلسلات", "Search channels, movies and series"), vm.searchQuery, Modifier.weight(1f)) { vm.searchQuery = it }
+            Spacer(Modifier.width(8.dp))
+            val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+                val text = res.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+                if (!text.isNullOrBlank()) { vm.searchQuery = text; vm.search() }
+            }
+            val sctx = LocalContext.current
+            NButton("", Icons.Filled.Mic) {
+                val i = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, if (L.arabic) "ar" else "en")
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, L.t("قل اسم القناة أو الفيلم", "Say a channel or movie name"))
+                try { voice.launch(i) } catch (e: Exception) {
+                    android.widget.Toast.makeText(sctx, L.t("البحث الصوتي غير متوفر على هذا الجهاز", "Voice search is not available on this device"), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
             Spacer(Modifier.width(8.dp))
             NButton(L.t("بحث", "Search"), Icons.Filled.Search, primary = true) { vm.search() }
         }

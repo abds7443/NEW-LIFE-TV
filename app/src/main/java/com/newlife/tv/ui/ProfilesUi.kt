@@ -126,6 +126,24 @@ fun ProfilesScreen(vm: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!hide) NButton(L.t("إضافة اشتراك", "Add subscription"), Icons.Filled.Add, primary = true) { vm.push(Screen.Edit(null)) }
+            if (ProfileStore.profiles.collectAsState().value.size > 1)
+                NButton(L.t("🌐 تشغيل كل السيرفرات معاً", "🌐 All servers together"), primary = true) { vm.connectAllServers() }
+            val fileCtx = LocalContext.current
+            val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    val name = runCatching {
+                        fileCtx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                    }.getOrNull() ?: (uri.lastPathSegment ?: "video")
+                    vm.playLocal(fileCtx, uri, name)
+                }
+            }
+            NButton(L.t("📁 تشغيل ملف من الجهاز / USB", "📁 Play a file (device / USB)")) {
+                runCatching { pickFile.launch(arrayOf("video/*", "audio/*", "application/octet-stream", "*/*")) }
+            }
             NButton(L.t("باقات مجانية", "Free packages"), Icons.Filled.Add) { showFree = true }
             if (!hide) BackupButtons(vm)
             NButton(L.t("الإعدادات", "Settings"), Icons.Filled.Settings) { vm.push(Screen.Settings) }

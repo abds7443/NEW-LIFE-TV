@@ -86,6 +86,33 @@ fun SettingsContent(vm: MainViewModel) {
             s.resizeMode,
         ) { v -> update { it.copy(resizeMode = v) } }
 
+        ChoiceRow(L.t("متابعة الأفلام والحلقات من حيث توقفت", "Resume movies and episodes where you stopped"), yesNo, s.resumePlayback) { v -> update { it.copy(resumePlayback = v) } }
+        ChoiceRow(L.t("تبديل القنوات السريع (تجهيز القناة التالية مسبقاً)", "Fast zapping (prepare next channel in advance)"), yesNo, s.fastZap) { v -> update { it.copy(fastZap = v) } }
+
+        // ---------------- look ----------------
+        SectionTitle(L.t("المظهر", "Appearance"), Modifier.padding(top = 16.dp))
+        ChoiceRow(L.t("لون البرنامج", "App colours"), Themes.all.mapIndexed { i, t -> i to (if (L.arabic) t.ar else t.en) }, s.theme) { v -> update { it.copy(theme = v) } }
+
+        // ---------------- kids & history ----------------
+        SectionTitle(L.t("وضع الأطفال والسجل", "Kids mode & history"), Modifier.padding(top = 16.dp))
+        Text(L.t("وضع الأطفال يخفي مجموعات وقنوات الكبار، والخروج منه يحتاج الرقم السري.",
+            "Kids mode hides adult groups and channels; leaving it needs the PIN."), color = Palette.Text2, fontSize = 12.sp)
+        ChoiceRow(L.t("👶 وضع الأطفال", "👶 Kids mode"), yesNo, s.kidsMode) { v -> if (v != s.kidsMode) vm.setKidsMode(v) }
+        val hist by ProfileStore.history.collectAsState()
+        val rem by ProfileStore.reminders.collectAsState()
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NButton(L.t("مسح سجل المشاهدة", "Clear watch history") + " (${hist.size})") { ProfileStore.clearHistory(); vm.toast = L.t("تم المسح", "Cleared") }
+        }
+        if (rem.isNotEmpty()) {
+            Text(L.t("⏰ التذكيرات", "⏰ Reminders"), color = Palette.Text2, modifier = Modifier.padding(top = 6.dp))
+            rem.sortedBy { it.start }.forEach { r ->
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                    Text("${L.dateTime(r.start)}  •  ${r.channel.title}  •  ${r.title}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    NButton(L.t("إلغاء", "Cancel")) { vm.cancelReminder(r) }
+                }
+            }
+        }
+
         // ---------------- parental control ----------------
         SectionTitle(L.t("الرقابة الأبوية (Parental Control)", "Parental control"), Modifier.padding(top = 16.dp))
         Text(

@@ -46,7 +46,7 @@ interface IptvProvider {
 }
 
 object ProviderFactory {
-    fun create(ctx: Context, p: Profile): IptvProvider = when (p.type) {
+    fun create(ctx: Context, p: Profile): IptvProvider = if (p.id == com.newlife.tv.data.AllServers.ID) AllServersProvider(ctx.applicationContext) else when (p.type) {
         ProfileType.STALKER -> StalkerProvider(p)
         ProfileType.XTREAM -> XtreamProvider(p)
         ProfileType.M3U -> M3uProvider(ctx.applicationContext, p)
@@ -96,12 +96,13 @@ object ProviderPool {
     /** Link of [e] on server [id]; when the session expired the server is reconnected once. */
     suspend fun resolve(ctx: Context, id: String, e: MediaEntry): PlayRequest {
         val p = get(ctx, id)
-        return try {
+        val r = try {
             p.resolve(e)
         } catch (ex: CancellationException) {
             throw ex
         } catch (ex: Exception) {
             get(ctx, id, fresh = true).resolve(e)
         }
+        return r.copy(userAgent = r.userAgent.ifBlank { (peek(id) ?: p).playerUa })
     }
 }

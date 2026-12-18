@@ -18,6 +18,9 @@ object ProfileStore {
     val parental = MutableStateFlow(Parental())
     /** Channel check results: channel key -> true (works) / false (dead). */
     val health = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    /** Movies / episodes in progress and recently watched channels (newest first). */
+    val history = MutableStateFlow<List<WatchItem>>(emptyList())
+    val reminders = MutableStateFlow<List<Reminder>>(emptyList())
 
     @Synchronized
     fun init(ctx: Context) {
@@ -29,6 +32,9 @@ object ProfileStore {
         schedules.value = read("schedules", object : TypeToken<List<ScheduledRecording>>() {}) ?: emptyList()
         parental.value = read("parental", object : TypeToken<Parental>() {}) ?: Parental()
         health.value = read("health", object : TypeToken<Map<String, Boolean>>() {}) ?: emptyMap()
+        history.value = read("history", object : TypeToken<List<WatchItem>>() {}) ?: emptyList()
+        reminders.value = (read("reminders", object : TypeToken<List<Reminder>>() {}) ?: emptyList())
+            .filter { it.start > System.currentTimeMillis() - 3_600_000 }
         L.arabic = settings.value.arabic
     }
 
@@ -53,6 +59,8 @@ object ProfileStore {
     fun deleteProfile(id: String) {
         profiles.value = profiles.value.filterNot { it.id == id }
         favorites.value = favorites.value.filterNot { it.profileId == id }
+        history.value = history.value.filterNot { it.profileId == id }
+        write("history", history.value)
         health.value = health.value.filterKeys { !it.startsWith("$id|") }
         write("health", health.value)
         write("profiles", profiles.value)
@@ -63,7 +71,44 @@ object ProfileStore {
         profiles.value.firstOrNull { it.id == id }?.let { saveProfile(it.copy(lastUsed = System.currentTimeMillis())) }
     }
 
-    fun profile(id: String): Profile? = profiles.value.firstOrNull { it.id == id }
+    fun profile(id: String): Profile? =
+        if (id == AllServers.ID) AllServers.profile() else profiles.value.firstOrNull { it.id == id }
+
+    // ---------------- history (continue watching / recent channels) ----------------
+    /** Saves [item]; movies watched past 95% leave "continue watching". */
+    fun putHistory(item: WatchItem) {
+        val done = item.entry.kind != ContentKind.LIVE && item.duration > 0 && item.position > item.duration * 0.95
+        val rest = history.value.filterNot { it.key == item.key }
+        val list = if (done) rest else listOf(item.copy(updated = System.currentTimeMillis())) + rest
+        // keep at most 40 channels and 60 movies/episodes
+        val live = list.filter { it.entry.kind == ContentKind.LIVE }.take(40)
+        val other = list.filter { it.entry.kind != ContentKind.LIVE }.take(60)
+        history.value = list.filter { it in live || it in other }
+        write("history", history.value)
+    }
+
+    fun findHistory(key: String): WatchItem? = history.value.firstOrNull { it.key == key }
+
+    fun removeHistory(key: String) {
+        history.value = history.value.filterNot { it.key == key }
+        write("history", history.value)
+    }
+
+    fun clearHistory() {
+        history.value = emptyList()
+        write("history", history.value)
+    }
+
+    // ---------------- programme reminders ----------------
+    fun addReminder(r: Reminder) {
+        reminders.value = reminders.value.filterNot { it.id == r.id } + r
+        write("reminders", reminders.value)
+    }
+
+    fun removeReminder(id: Int) {
+        reminders.value = reminders.value.filterNot { it.id == id }
+        write("reminders", reminders.value)
+    }
 
     // ---------------- favourites ----------------
     private fun key(e: MediaEntry) = "${e.kind}|${e.id}"

@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,12 +47,28 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import coil.compose.AsyncImage
 
+/** Colour themes: name, background, surface, surface 2, accent. */
+object Themes {
+    data class T(val ar: String, val en: String, val bg: Color, val surface: Color, val surface2: Color, val accent: Color, val gold: Color)
+    val all = listOf(
+        T("ليلي فيروزي", "Night teal", Color(0xFF070B16), Color(0xFF101828), Color(0xFF1C2638), Color(0xFF00D1B2), Color(0xFFFFB547)),
+        T("أحمر سينمائي", "Cinema red", Color(0xFF0B0B0D), Color(0xFF17171B), Color(0xFF24242A), Color(0xFFE50914), Color(0xFFFFC14D)),
+        T("أزرق ملكي", "Royal blue", Color(0xFF060B1A), Color(0xFF0E1630), Color(0xFF1A2448), Color(0xFF3D8BFF), Color(0xFFFFC857)),
+        T("بنفسجي", "Purple", Color(0xFF0C0716), Color(0xFF181028), Color(0xFF261A3D), Color(0xFFB26BFF), Color(0xFFFFB547)),
+        T("ذهبي فاخر", "Luxury gold", Color(0xFF0A0906), Color(0xFF17140D), Color(0xFF262016), Color(0xFFE6B54A), Color(0xFFFFD37A)),
+        T("أخضر طبيعي", "Nature green", Color(0xFF06100B), Color(0xFF0E1C15), Color(0xFF182C22), Color(0xFF34D27B), Color(0xFFFFC857)),
+        T("وردي", "Pink", Color(0xFF12070E), Color(0xFF20101A), Color(0xFF301A28), Color(0xFFFF5FA2), Color(0xFFFFC857)),
+        T("رمادي داكن (AMOLED)", "AMOLED black", Color(0xFF000000), Color(0xFF0D0D0D), Color(0xFF1A1A1A), Color(0xFFFFFFFF), Color(0xFFFFB547)),
+    )
+    val current: T get() = all[com.newlife.tv.data.ProfileStore.settings.value.theme.coerceIn(0, all.size - 1)]
+}
+
 object Palette {
-    val Bg = Color(0xFF070B16)
-    val Surface = Color(0xFF101828)
-    val Surface2 = Color(0xFF1C2638)
-    val Accent = Color(0xFF00D1B2)
-    val Gold = Color(0xFFFFB547)
+    val Bg: Color get() = Themes.current.bg
+    val Surface: Color get() = Themes.current.surface
+    val Surface2: Color get() = Themes.current.surface2
+    val Accent: Color get() = Themes.current.accent
+    val Gold: Color get() = Themes.current.gold
     val Text2 = Color(0xFF9AA4B8)
     val Danger = Color(0xFFFF5A5F)
     val Rec = Color(0xFFFF3B3B)
@@ -59,6 +76,13 @@ object Palette {
 
 @Composable
 fun NewLifeTheme(content: @Composable () -> Unit) {
+    // rebuild everything when the colour theme changes
+    val theme = com.newlife.tv.data.ProfileStore.settings.collectAsState().value.theme
+    androidx.compose.runtime.key(theme) { ThemeBody(content) }
+}
+
+@Composable
+private fun ThemeBody(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Palette.Accent, onPrimary = Color.Black,
