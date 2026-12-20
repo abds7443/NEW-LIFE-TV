@@ -107,6 +107,46 @@ fun RestoreSavedButton(vm: MainViewModel) {
     }
 }
 
+/** Name, address, login and EPG of a server — without the MAC / device data (usable in mode B). */
+@Composable
+fun SimpleEditDialog(vm: MainViewModel, initial: Profile) {
+    var p by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = { vm.simpleEdit = null },
+        title = { Text(L.t("✏ تعديل: ", "✏ Edit: ") + initial.displayName(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Field(L.t("الاسم", "Name"), p.nickname, Modifier.fillMaxWidth()) { p = p.copy(nickname = it) }
+                if (p.type != ProfileType.ARCHIVE) {
+                    Field(
+                        when (p.type) {
+                            ProfileType.STALKER -> L.t("رابط البورتال", "Portal URL")
+                            ProfileType.XTREAM -> L.t("رابط السيرفر", "Server URL")
+                            else -> L.t("رابط القائمة", "Playlist URL")
+                        },
+                        p.portalUrl, Modifier.fillMaxWidth(), keyboard = KeyboardType.Uri,
+                    ) { p = p.copy(portalUrl = it.trim()) }
+                }
+                if (p.type == ProfileType.XTREAM || p.type == ProfileType.STALKER) {
+                    Field(L.t("اسم المستخدم", "Username") + if (p.type == ProfileType.STALKER) L.t(" (اختياري)", " (optional)") else "",
+                        p.username, Modifier.fillMaxWidth()) { p = p.copy(username = it.trim()) }
+                    Field(L.t("كلمة المرور", "Password"), p.password, Modifier.fillMaxWidth(), password = true) { p = p.copy(password = it) }
+                }
+                if (p.type != ProfileType.ARCHIVE)
+                    Field(L.t("رابط دليل البرامج EPG (اختياري)", "EPG link (optional)"), p.epgUrl, Modifier.fillMaxWidth(), keyboard = KeyboardType.Uri) { p = p.copy(epgUrl = it.trim()) }
+                if (p.type == ProfileType.STALKER)
+                    Text(L.t("بيانات الجهاز (MAC وغيرها) تُعدّل في الوضع A فقط.", "Device data (MAC etc.) can be edited in mode A only."), color = Palette.Text2, fontSize = 11.sp)
+            }
+        },
+        confirmButton = {
+            NButton(L.t("حفظ", "Save"), primary = true, enabled = p.type == ProfileType.ARCHIVE || p.portalUrl.isNotBlank()) {
+                vm.saveSimpleEdit(p.copy(portalUrl = p.portalUrl.trim()))
+            }
+        },
+        dismissButton = { TextButton(onClick = { vm.simpleEdit = null }) { Text(L.t("إلغاء", "Cancel")) } },
+    )
+}
+
 /** Picks a TXT / M3U / M3U8 file (device, memory card or USB) and adds what it contains. */
 @Composable
 fun ImportFileButton(vm: MainViewModel, mac: String = "") {
@@ -239,6 +279,11 @@ fun ProfilesScreen(vm: MainViewModel) {
             if (!hide) NButton(L.t("إضافة اشتراك", "Add subscription"), Icons.Filled.Add, primary = true) { vm.push(Screen.Edit(null)) }
             NButton(L.t("⚡ إضافة سريعة (لصق روابط)", "⚡ Quick add (paste links)"), primary = hide) { vm.quickAddOpen = true }
             ImportFileButton(vm)
+            val prog = vm.serversProgress
+            if (prog == null) NButton(L.t("🩺 فحص السيرفرات", "🩺 Check servers")) { vm.checkServers() }
+            else NButton(L.t("⏹ إيقاف الفحص ${prog.first}/${prog.second}", "⏹ Stop check ${prog.first}/${prog.second}")) { vm.cancelServersCheck() }
+            val dead = vm.deadServers()
+            if (dead.isNotEmpty()) NButton(L.t("🗑 حذف المتوقفة (${dead.size})", "🗑 Delete dead (${dead.size})"), danger = true) { vm.confirmDeleteDead = true }
             if (ProfileStore.profiles.collectAsState().value.size > 1)
                 NButton(L.t("🌐 تشغيل كل السيرفرات معاً", "🌐 All servers together"), primary = true) { vm.connectAllServers() }
             val fileCtx = LocalContext.current
@@ -319,6 +364,23 @@ fun ProfilesScreen(vm: MainViewModel) {
 
     if (showFree) FreePackagesDialog(vm) { showFree = false }
     if (vm.quickAddOpen) QuickAddDialog(vm)
+    vm.simpleEdit?.let { SimpleEditDialog(vm, it) }
+    if (vm.confirmDeleteDead) {
+        val dead = vm.deadServers()
+        AlertDialog(
+            onDismissRequest = { vm.confirmDeleteDead = false },
+            title = { Text(L.t("حذف السيرفرات المتوقفة؟", "Delete dead servers?")) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(L.t("سيتم حذف هذه السيرفرات (لا تعمل أو منتهية):", "These servers will be deleted (down or expired):"), color = Palette.Text2)
+                    dead.forEach { p -> Text("• " + p.displayName() + "  —  " + (vm.serverStatus[p.id]?.message ?: ""), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
+                    Text(L.t("تبقى في النسخة الاحتياطية القديمة حتى تحفظ نسخة جديدة.", "Older backup files still contain them."), color = Palette.Text2, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.confirmDeleteDead = false; vm.deleteServers(dead) }) { Text(L.t("حذف ${dead.size}", "Delete ${dead.size}"), color = Palette.Danger) } },
+            dismissButton = { TextButton(onClick = { vm.confirmDeleteDead = false }) { Text(L.t("إلغاء", "Cancel")) } },
+        )
+    }
     vm.exportProfile?.let { ExportDialog(vm, it) }
 
     confirmDelete?.let { p ->
@@ -351,6 +413,10 @@ private fun ProfileCard(p: Profile, vm: MainViewModel, onDelete: () -> Unit) {
             ProfileType.ARCHIVE -> "Internet Archive • " + L.t("ملكية عامة", "public domain")
         }
         if (detail.isNotBlank()) Text(detail, color = Palette.Text2, fontSize = 12.sp, maxLines = 1)
+        vm.serverStatus[p.id]?.let { st ->
+            Text(st.message + if (st.expiry.isNotBlank()) L.t("  •  ينتهي: ", "  •  Expires: ") + st.expiry else "",
+                color = if (st.ok) Palette.Accent else Palette.Danger, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             NButton(L.t("تسجيل الدخول", "Log in"), Icons.Filled.Login, primary = true, enabled = !vm.connecting) { vm.connect(p) }
@@ -360,6 +426,10 @@ private fun ProfileCard(p: Profile, vm: MainViewModel, onDelete: () -> Unit) {
                     ProfileStore.saveProfile(p.copy(id = java.util.UUID.randomUUID().toString(), nickname = p.displayName() + " (2)", lastUsed = 0))
                 }
                 if (p.type != ProfileType.ARCHIVE) NButton(L.t("📤 تصدير (TiviMate / Kodi)", "📤 Export (TiviMate / Kodi)")) { vm.exportProfile = p }
+                NButton(L.t("حذف", "Delete"), Icons.Filled.Delete, danger = true) { onDelete() }
+            } else {
+                // hidden mode (B): name, address and login can still be changed; device data stays hidden
+                NButton(L.t("✏ تعديل الاسم والبيانات", "✏ Edit name & details"), Icons.Filled.Edit) { vm.simpleEdit = p }
                 NButton(L.t("حذف", "Delete"), Icons.Filled.Delete, danger = true) { onDelete() }
             }
         }

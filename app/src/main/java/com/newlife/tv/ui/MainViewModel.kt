@@ -378,6 +378,87 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ================================================================ servers check / edit / delete
+    data class ServerStatus(val ok: Boolean, val message: String, val expiry: String = "")
+
+    /** Result of the last check of each server (profile id → status). */
+    val serverStatus = mutableStateMapOf<String, ServerStatus>()
+    var serversProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
+    var simpleEdit by mutableStateOf<Profile?>(null)
+    var confirmDeleteDead by mutableStateOf(false)
+    private var serversJob: Job? = null
+
+    /** Tries to log in to every saved server (4 at a time) and marks which work, are expired or fail. */
+    fun checkServers() {
+        val list = ProfileStore.profiles.value.filter { it.type != ProfileType.ARCHIVE }
+        if (list.isEmpty()) return
+        serversJob?.cancel()
+        serversProgress = 0 to list.size
+        serversJob = viewModelScope.launch {
+            val gate = kotlinx.coroutines.sync.Semaphore(4)
+            var done = 0
+            list.map { p ->
+                launch {
+                    gate.acquire()
+                    try {
+                        serverStatus[p.id] = checkOne(p)
+                    } finally {
+                        gate.release()
+                        done++
+                        serversProgress = done to list.size
+                    }
+                }
+            }.forEach { it.join() }
+            serversProgress = null
+            val bad = list.count { serverStatus[it.id]?.ok == false }
+            toast = if (bad == 0) L.t("كل السيرفرات تعمل ✅", "All servers work ✅")
+            else L.t("$bad سيرفر لا يعمل أو منتهي — يمكنك حذفها", "$bad server(s) down or expired — you can delete them")
+        }
+    }
+
+    fun cancelServersCheck() { serversJob?.cancel(); serversProgress = null }
+
+    private suspend fun checkOne(p: Profile): ServerStatus = withContext(Dispatchers.IO) {
+        try {
+            val info = kotlinx.coroutines.withTimeout(25_000) { ProviderFactory.create(ctx, p).connect() }
+            val fields = info.fields
+            val expiry = fields.firstOrNull { (k, _) ->
+                k.contains("انتهاء") || k.contains("Expir", true) || k.contains("end", true)
+            }?.second.orEmpty()
+            val status = fields.firstOrNull { (k, _) -> k.contains("الحالة") || k.equals("Status", true) }?.second.orEmpty().lowercase()
+            when {
+                status.contains("expired") -> ServerStatus(false, L.t("⛔ منتهي الصلاحية", "⛔ Expired"), expiry)
+                status.contains("banned") || status.contains("disabled") -> ServerStatus(false, L.t("⛔ موقوف من المزوّد", "⛔ Disabled by provider"), expiry)
+                else -> ServerStatus(true, L.t("✅ يعمل", "✅ Working"), expiry)
+            }
+        } catch (e: CancellationException) {
+            if (e is kotlinx.coroutines.TimeoutCancellationException) ServerStatus(false, L.t("❌ لا يستجيب (انتهت المهلة)", "❌ No answer (timeout)"))
+            else throw e
+        } catch (e: Exception) {
+            ServerStatus(false, "❌ " + (e.message ?: e.javaClass.simpleName).take(90))
+        }
+    }
+
+    fun deadServers(): List<Profile> = ProfileStore.profiles.value.filter { serverStatus[it.id]?.ok == false }
+
+    fun deleteServers(list: List<Profile>) {
+        list.forEach { p ->
+            ProfileStore.deleteProfile(p.id)
+            ProviderPool.remove(p.id)
+            serverStatus.remove(p.id)
+        }
+        toast = L.t("تم حذف ${list.size} سيرفر", "Deleted ${list.size} server(s)")
+    }
+
+    /** Saves name / address / login changes made in the simple editor (device data untouched). */
+    fun saveSimpleEdit(p: Profile) {
+        ProfileStore.saveProfile(p)
+        ProviderPool.remove(p.id)
+        serverStatus.remove(p.id)
+        simpleEdit = null
+        toast = L.t("تم الحفظ ✓", "Saved ✓")
+    }
+
     /** Text to give another IPTV app (TiviMate, Kodi PVR IPTV Simple, IPTV Smarters, OTT Navigator…). */
     fun exportText(p: Profile): String {
         val base = p.portalUrl.trimEnd('/')
