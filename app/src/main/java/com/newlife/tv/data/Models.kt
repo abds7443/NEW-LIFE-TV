@@ -209,6 +209,8 @@ data class Backup(
     val profiles: List<Profile> = emptyList(),
     val favorites: List<Favorite> = emptyList(),
     val settings: AppSettings = AppSettings(),
+    /** Imported playlists (TXT / M3U files) by file name, so they come back with the servers. */
+    val files: Map<String, String> = emptyMap(),
 )
 
 /** Locked / hidden groups and channels. Keys: "profileId|KIND|cat|id" or "profileId|KIND|ch|id". */

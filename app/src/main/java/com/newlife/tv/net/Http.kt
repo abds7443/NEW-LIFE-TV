@@ -18,6 +18,8 @@ object Http {
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
+            // keep connections open between requests: lists, logos and zapping answer faster
+            .connectionPool(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
             .build()
     }
 

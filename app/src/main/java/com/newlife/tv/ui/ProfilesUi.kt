@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -95,6 +96,116 @@ fun BackupButtons(vm: MainViewModel) {
     NButton(L.t("استعادة", "Restore"), Icons.Filled.Restore) { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
 }
 
+/** Opens the safe backup (Download/NewLifeTV/newlife_servers.nltv) or an old .json backup. */
+@Composable
+fun RestoreSavedButton(vm: MainViewModel) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) vm.restoreBackup(uri)
+    }
+    NButton(L.t("♻ استعادة السيرفرات المحفوظة", "♻ Restore saved servers"), Icons.Filled.Restore) {
+        runCatching { picker.launch(arrayOf("*/*")) }
+    }
+}
+
+/** Picks a TXT / M3U / M3U8 file (device, memory card or USB) and adds what it contains. */
+@Composable
+fun ImportFileButton(vm: MainViewModel, mac: String = "") {
+    val ctx = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val name = runCatching {
+                ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: (uri.lastPathSegment?.substringAfterLast('/') ?: "playlist")
+            vm.importFile(uri, name, mac)
+        }
+    }
+    NButton(L.t("📄 استيراد ملف TXT / M3U", "📄 Import TXT / M3U file")) {
+        runCatching { picker.launch(arrayOf("text/plain", "audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "*/*")) }
+    }
+}
+
+/** Paste one or many links: Xtream, portal + MAC, M3U — each line becomes a server. */
+@Composable
+fun QuickAddDialog(vm: MainViewModel) {
+    var text by remember { mutableStateOf("") }
+    var mac by remember { mutableStateOf("") }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = { vm.quickAddOpen = false },
+        title = { Text(L.t("⚡ إضافة سريعة", "⚡ Quick add")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(L.t("الصق رابطاً أو أكثر (كل سطر سيرفر):", "Paste one or more links (one server per line):"), color = Palette.Text2, fontSize = 12.sp)
+                Text("• http://host:port/get.php?username=…&password=…\n• http://host:port  user  pass\n• http://portal.host/c/  00:1A:79:xx:xx:xx\n• http://…/list.m3u\n• MBC 1, http://…/mbc1.m3u8   (" + L.t("قناة", "channel") + ")\n• #EXTM3U … (" + L.t("محتوى قائمة كامل", "full playlist text") + ")",
+                    color = Palette.Text2, fontSize = 11.sp, modifier = Modifier.padding(vertical = 6.dp))
+                Field(L.t("الروابط", "Links"), text, Modifier.fillMaxWidth().heightIn(min = 120.dp), singleLine = false) { text = it }
+                Spacer(Modifier.height(6.dp))
+                Field(L.t("MAC للبورتالات (اختياري)", "MAC for portals (optional)"), mac, Modifier.fillMaxWidth(), placeholder = "00:1A:79:…") { mac = it }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NButton(L.t("📋 لصق من الحافظة", "📋 Paste from clipboard")) {
+                        val c = clip.getText()?.text.orEmpty()
+                        if (c.isNotBlank()) text = if (text.isBlank()) c else text + "\n" + c
+                    }
+                    ImportFileButton(vm, mac)
+                }
+            }
+        },
+        confirmButton = {
+            NButton(L.t("إضافة", "Add"), Icons.Filled.Add, primary = true, enabled = text.isNotBlank()) {
+                if (vm.quickAdd(text, mac) > 0) vm.quickAddOpen = false
+            }
+        },
+        dismissButton = { TextButton(onClick = { vm.quickAddOpen = false }) { Text(L.t("إغلاق", "Close")) } },
+    )
+}
+
+/** Server details ready for TiviMate, Kodi (PVR IPTV Simple), IPTV Smarters, OTT Navigator… */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun ExportDialog(vm: MainViewModel, p: Profile) {
+    val ctx = LocalContext.current
+    val text = remember(p) { vm.exportText(p) }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val close = { vm.exportProfile = null }
+    fun open(pkg: String, name: String) {
+        val i = ctx.packageManager.getLaunchIntentForPackage(pkg)
+        if (i == null) vm.toast = L.t("$name غير مثبت على هذا الجهاز", "$name is not installed on this device")
+        else { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); ctx.startActivity(i); vm.toast = L.t("نُسخت البيانات — الصقها في $name", "Details copied — paste them in $name") }
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(L.t("📤 تصدير: ", "📤 Export: ") + p.displayName(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(L.t("استخدم هذه البيانات في TiviMate أو Kodi (إضافة PVR IPTV Simple Client) أو IPTV Smarters أو OTT Navigator:",
+                    "Use these details in TiviMate, Kodi (PVR IPTV Simple Client add-on), IPTV Smarters or OTT Navigator:"),
+                    color = Palette.Text2, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(text, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Palette.Surface2).padding(10.dp))
+                }
+                Text(L.t("⚠ هذه بيانات اشتراكك — لا تشاركها مع أحد.", "⚠ These are your subscription details — keep them private."),
+                    color = Palette.Gold, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NButton(L.t("📋 نسخ", "📋 Copy"), primary = true) { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); vm.toast = L.t("تم النسخ", "Copied") }
+                    NButton(L.t("↗ مشاركة", "↗ Share")) {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                        runCatching { ctx.startActivity(Intent.createChooser(send, p.displayName())) }
+                    }
+                    NButton("TiviMate") { open("ar.tvplayer.tv", "TiviMate") }
+                    NButton("Kodi") { open("org.xbmc.kodi", "Kodi") }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = close) { Text(L.t("إغلاق", "Close")) } },
+    )
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ProfilesScreen(vm: MainViewModel) {
@@ -126,6 +237,8 @@ fun ProfilesScreen(vm: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!hide) NButton(L.t("إضافة اشتراك", "Add subscription"), Icons.Filled.Add, primary = true) { vm.push(Screen.Edit(null)) }
+            NButton(L.t("⚡ إضافة سريعة (لصق روابط)", "⚡ Quick add (paste links)"), primary = hide) { vm.quickAddOpen = true }
+            ImportFileButton(vm)
             if (ProfileStore.profiles.collectAsState().value.size > 1)
                 NButton(L.t("🌐 تشغيل كل السيرفرات معاً", "🌐 All servers together"), primary = true) { vm.connectAllServers() }
             val fileCtx = LocalContext.current
@@ -183,8 +296,16 @@ fun ProfilesScreen(vm: MainViewModel) {
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!hide) NButton(L.t("إضافة اشتراك", "Add subscription"), Icons.Filled.Add, primary = true) { vm.push(Screen.Edit(null)) }
+                        NButton(L.t("⚡ إضافة سريعة", "⚡ Quick add"), primary = hide) { vm.quickAddOpen = true }
+                        ImportFileButton(vm)
                         NButton(L.t("باقات مجانية", "Free packages"), Icons.Filled.Add) { showFree = true }
                     }
+                    Spacer(Modifier.height(16.dp))
+                    Text(L.t("أعدت تثبيت البرنامج أو غيّرت الجهاز؟ سيرفراتك محفوظة في: Download/NewLifeTV/newlife_servers.nltv",
+                        "Reinstalled or changed device? Your servers are saved in: Download/NewLifeTV/newlife_servers.nltv"),
+                        color = Palette.Gold, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    RestoreSavedButton(vm)
                 }
             }
         } else {
@@ -197,6 +318,8 @@ fun ProfilesScreen(vm: MainViewModel) {
     }
 
     if (showFree) FreePackagesDialog(vm) { showFree = false }
+    if (vm.quickAddOpen) QuickAddDialog(vm)
+    vm.exportProfile?.let { ExportDialog(vm, it) }
 
     confirmDelete?.let { p ->
         AlertDialog(
@@ -236,6 +359,7 @@ private fun ProfileCard(p: Profile, vm: MainViewModel, onDelete: () -> Unit) {
                 NButton(L.t("نسخ", "Duplicate"), Icons.Filled.ContentCopy) {
                     ProfileStore.saveProfile(p.copy(id = java.util.UUID.randomUUID().toString(), nickname = p.displayName() + " (2)", lastUsed = 0))
                 }
+                if (p.type != ProfileType.ARCHIVE) NButton(L.t("📤 تصدير (TiviMate / Kodi)", "📤 Export (TiviMate / Kodi)")) { vm.exportProfile = p }
                 NButton(L.t("حذف", "Delete"), Icons.Filled.Delete, danger = true) { onDelete() }
             }
         }

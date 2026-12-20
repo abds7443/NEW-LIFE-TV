@@ -1413,7 +1413,32 @@ object ExternalPlayer {
         "com.mxtech.videoplayer.pro" to "MX Player Pro",
         "com.brouken.player" to "Just Player",
         "is.xyz.mpv" to "mpv",
+        "org.xbmc.kodi" to "Kodi",
+        "com.newin.nplayer.pro" to "nPlayer",
+        "org.courville.nova" to "Nova Video Player",
+        "com.bsplayer.bspandroid.free" to "BSPlayer",
+        "com.kmplayer" to "KMPlayer",
+        "video.player.videoplayer" to "XPlayer",
     )
+
+    /** Players installed on this device (anything that opens a video link), known ones first. */
+    fun installed(ctx: Context): List<Pair<String, String>> {
+        val pm = ctx.packageManager
+        val probe = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://example.com/v.m3u8"), "video/*")
+        val found = runCatching {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(probe, 0).mapNotNull { ri ->
+                val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg == ctx.packageName) null else pkg to ri.loadLabel(pm).toString()
+            }
+        }.getOrDefault(emptyList()).distinctBy { it.first }
+        val known = KNOWN.filter { k -> k.first.isEmpty() || found.any { it.first == k.first } }
+            .map { k -> if (k.first.isEmpty()) k else k.first to (k.second + " ✓") }
+        val others = found.filter { f -> KNOWN.none { it.first == f.first } }.map { it.first to (it.second + " ✓") }
+        val missing = KNOWN.filter { k -> k.first.isNotEmpty() && found.none { it.first == k.first } }
+            .map { it.first to (it.second + " " + L.t("(غير مثبت)", "(not installed)")) }
+        return known + others + missing
+    }
 
     fun open(ctx: Context, req: PlayRequest) {
         val ua = req.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }

@@ -27,6 +27,11 @@ import com.newlife.tv.net.IptvProvider
 import com.newlife.tv.net.ProviderFactory
 import com.newlife.tv.net.ProviderPool
 import com.newlife.tv.data.Favorite
+import com.newlife.tv.data.LinkParser
+import com.newlife.tv.data.BackupVault
+import com.newlife.tv.data.Category
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.newlife.tv.data.AllServers
 import com.newlife.tv.data.WatchItem
 import com.newlife.tv.data.Reminder
@@ -184,6 +189,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ProviderPool.put(prov)
                 resetContent()
                 homeRows.clear()
+                clearDisk()
                 selectSection(keep)
                 toast = L.t("تم التحديث", "Refreshed")
             } catch (e: CancellationException) {
@@ -225,10 +231,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val kind = s.kind ?: return
         viewModelScope.launch {
             if (categories[kind] == null) {
-                loading = true
-                val cats = runCatching { provider?.categories(kind) }.getOrNull().orEmpty()
-                categories[kind] = cats
-                loading = false
+                val diskKey = "cats|$kind"
+                val saved = readDisk<List<Category>>(diskKey, catType)
+                if (saved != null && saved.isNotEmpty()) {
+                    // instant: last known groups, refreshed quietly in the background
+                    categories[kind] = saved
+                    val p0 = provider
+                    viewModelScope.launch {
+                        val fresh = runCatching { p0?.categories(kind) }.getOrNull()
+                        if (!fresh.isNullOrEmpty() && provider === p0) { categories[kind] = fresh; writeDisk(diskKey, fresh) }
+                    }
+                } else {
+                    loading = true
+                    val cats = runCatching { provider?.categories(kind) }.getOrNull().orEmpty()
+                    categories[kind] = cats
+                    if (cats.isNotEmpty()) writeDisk(diskKey, cats)
+                    loading = false
+                }
             }
             val cat = selectedCat[kind]?.takeIf { !isCatHidden(kind, it) } ?: visibleCategories(kind).firstOrNull()?.id ?: IptvProvider.ALL
             selectCategory(kind, cat)
@@ -241,11 +260,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadJob = viewModelScope.launch {
             val key = "$kind|$id"
             cache[key]?.let { setEntries(kind, it); return@launch }
+            val p0 = provider
+            val saved = readDisk<List<MediaEntry>>(key, entryType)
+            if (saved != null && saved.isNotEmpty()) {
+                // show the list saved last time at once, then update it from the server
+                cache[key] = saved
+                setEntries(kind, saved)
+                val fresh = runCatching { p0?.entries(kind, id) }.getOrNull()
+                if (!fresh.isNullOrEmpty() && provider === p0) {
+                    cache[key] = fresh
+                    if (selectedCat[kind] == id) setEntries(kind, fresh)
+                    writeDisk(key, fresh)
+                }
+                return@launch
+            }
             loading = true
             try {
-                val list = provider?.entries(kind, id).orEmpty()
+                val list = p0?.entries(kind, id).orEmpty()
                 cache[key] = list
                 setEntries(kind, list)
+                if (list.isNotEmpty()) writeDisk(key, list)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -254,6 +288,125 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 loading = false
             }
+        }
+    }
+
+    // ================================================================ lists saved on disk (fast start)
+    private val diskGson = com.google.gson.Gson()
+    private val catType = object : com.google.gson.reflect.TypeToken<List<Category>>() {}.type
+    private val entryType = object : com.google.gson.reflect.TypeToken<List<MediaEntry>>() {}.type
+    private val DISK_TTL = 24 * 3600_000L
+
+    private fun diskFile(key: String): java.io.File? {
+        val id = activeProfile?.id ?: return null
+        val dir = java.io.File(ctx.cacheDir, "lists").apply { mkdirs() }
+        return java.io.File(dir, (id + "|" + key).hashCode().toUInt().toString(16) + ".json")
+    }
+
+    private suspend fun <T> readDisk(key: String, type: java.lang.reflect.Type): T? = withContext(Dispatchers.IO) {
+        runCatching {
+            val f = diskFile(key)?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() < DISK_TTL } ?: return@runCatching null
+            f.bufferedReader().use { diskGson.fromJson<T>(it, type) }
+        }.getOrNull()
+    }
+
+    private fun writeDisk(key: String, value: Any) {
+        val f = diskFile(key) ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val tmp = java.io.File(f.path + ".tmp")
+                tmp.bufferedWriter().use { diskGson.toJson(value, it) }
+                tmp.renameTo(f)
+            }
+        }
+    }
+
+    /** Forgets the lists saved on disk (after refresh / when a server changes). */
+    private fun clearDisk() {
+        runCatching { java.io.File(ctx.cacheDir, "lists").listFiles()?.forEach { it.delete() } }
+    }
+
+    // ================================================================ quick add / export
+    var quickAddOpen by mutableStateOf(false)
+    var exportProfile by mutableStateOf<Profile?>(null)
+
+    /**
+     * Adds what pasted text or an imported TXT / M3U file contains: subscriptions (Xtream,
+     * portal + MAC, playlist links) and/or channels (M3U playlist, "name, link" lines, bare stream links).
+     * Returns the number of servers added.
+     */
+    fun quickAdd(text: String, mac: String, sourceName: String = ""): Int {
+        val a = LinkParser.analyze(text, mac)
+        val existing = ProfileStore.profiles.value
+        val new = a.servers.filter { p -> existing.none { LinkParser.same(it, p) } }.toMutableList()
+        val dup = a.servers.size - new.size
+        a.playlist?.let { m3u ->
+            val base = sourceName.substringBeforeLast('.').ifBlank { L.t("قائمة مستوردة", "Imported list") }.take(40)
+            val safe = base.replace(Regex("[^\\p{L}\\p{N}_\\- ]"), "_").trim().ifEmpty { "playlist" }
+            val f = java.io.File(ProfileStore.playlistDir(), "${safe}_${System.currentTimeMillis()}.m3u")
+            runCatching { f.writeText(m3u) }.onSuccess {
+                new += Profile(type = ProfileType.M3U, nickname = "📄 $base", portalUrl = f.absolutePath)
+            }
+        }
+        new.forEach { ProfileStore.saveProfile(it) }
+        toast = when {
+            new.isNotEmpty() -> L.t("تمت إضافة ${new.size} سيرفر", "Added ${new.size} server(s)") +
+                (if (a.channels > 0) L.t(" — منها قائمة فيها ${a.channels} قناة", " — incl. a list of ${a.channels} channels") else "") +
+                (if (dup > 0) L.t(" — $dup موجود مسبقاً", " — $dup already there") else "") +
+                (if (a.skipped > 0) L.t(" — ${a.skipped} سطر غير مفهوم", " — ${a.skipped} line(s) not understood") else "")
+            dup > 0 -> L.t("هذه السيرفرات موجودة مسبقاً", "These servers are already saved")
+            else -> L.t("لم أجد روابط صالحة. للبورتال أضف MAC.", "No valid links found. Portals need a MAC.")
+        }
+        return new.size
+    }
+
+    /** Imports a TXT / M3U / M3U8 file chosen on the device (or USB). */
+    fun importFile(uri: Uri, name: String, mac: String = "") {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.use { inp ->
+                        val bytes = inp.readBytes()
+                        if (bytes.size > 40_000_000) throw IllegalStateException(L.t("الملف كبير جداً", "File too large"))
+                        String(bytes, Charsets.UTF_8)
+                    }
+                }
+            }
+            text.onSuccess { t ->
+                if (t.isNullOrBlank()) toast = L.t("الملف فارغ", "The file is empty")
+                else if (quickAdd(t, mac, name) > 0) quickAddOpen = false
+            }.onFailure { toast = L.t("تعذر قراءة الملف: ", "Cannot read the file: ") + it.message }
+        }
+    }
+
+    /** Text to give another IPTV app (TiviMate, Kodi PVR IPTV Simple, IPTV Smarters, OTT Navigator…). */
+    fun exportText(p: Profile): String {
+        val base = p.portalUrl.trimEnd('/')
+        return when (p.type) {
+            ProfileType.XTREAM -> buildString {
+                appendLine("Xtream Codes")
+                appendLine("Server: $base")
+                appendLine("Username: ${p.username}")
+                appendLine("Password: ${p.password}")
+                appendLine("M3U: $base/get.php?username=${p.username}&password=${p.password}&type=m3u_plus&output=${p.outputFormat.ifBlank { "ts" }}")
+                append("EPG: ${p.epgUrl.ifBlank { "$base/xmltv.php?username=${p.username}&password=${p.password}" }}")
+            }
+            ProfileType.STALKER -> buildString {
+                appendLine("Stalker / MAG portal")
+                appendLine("Portal: ${p.portalUrl}")
+                append("MAC: ${p.mac}")
+                if (p.epgUrl.isNotBlank()) append("\nEPG: ${p.epgUrl}")
+            }
+            ProfileType.M3U -> "M3U: ${p.portalUrl}" + (if (p.epgUrl.isNotBlank()) "\nEPG: ${p.epgUrl}" else "")
+            ProfileType.ARCHIVE -> "Internet Archive (NEW LIFE TV)"
+        }
+    }
+
+    /** Restores servers from a backup file the user picked. */
+    fun restoreBackup(uri: Uri) {
+        viewModelScope.launch {
+            val n = withContext(Dispatchers.IO) { runCatching { BackupVault.restoreFrom(uri) } }
+            toast = n.fold({ L.t("تمت استعادة $it سيرفر ✅", "Restored $it server(s) ✅") }, { L.t("ملف غير صالح: ", "Invalid file: ") + it.message })
         }
     }
 
@@ -684,7 +837,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var updateProgress by mutableStateOf<Float?>(null); private set
     private var updateFile: java.io.File? = null
 
-    init { checkUpdate(silent = true) }
+    init {
+        checkUpdate(silent = true)
+        val restored = com.newlife.tv.NewLifeApp.restoredServers
+        if (restored > 0) {
+            com.newlife.tv.NewLifeApp.restoredServers = 0
+            toast = L.t("تمت استعادة $restored سيرفر تلقائياً من النسخة المحفوظة ✅", "$restored server(s) restored automatically from the saved copy ✅")
+        }
+    }
 
     fun checkUpdate(silent: Boolean) {
         if (updateChecking) return

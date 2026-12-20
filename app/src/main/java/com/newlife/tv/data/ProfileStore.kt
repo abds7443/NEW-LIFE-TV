@@ -9,6 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** Persists subscriptions, favourites, settings and scheduled recordings. */
 object ProfileStore {
     private lateinit var prefs: SharedPreferences
+    private lateinit var filesDir: java.io.File
+
+    /** Folder of the playlists imported from TXT / M3U files. */
+    fun playlistDir(): java.io.File = java.io.File(filesDir, "playlists").apply { mkdirs() }
     private val gson = Gson()
 
     val profiles = MutableStateFlow<List<Profile>>(emptyList())
@@ -26,6 +30,7 @@ object ProfileStore {
     fun init(ctx: Context) {
         if (::prefs.isInitialized) return
         prefs = ctx.applicationContext.getSharedPreferences("newlife_tv", Context.MODE_PRIVATE)
+        filesDir = ctx.applicationContext.filesDir
         profiles.value = read("profiles", object : TypeToken<List<Profile>>() {}) ?: emptyList()
         favorites.value = read("favorites", object : TypeToken<List<Favorite>>() {}) ?: emptyList()
         settings.value = read("settings", object : TypeToken<AppSettings>() {}) ?: AppSettings()
@@ -45,6 +50,8 @@ object ProfileStore {
 
     private fun write(key: String, value: Any) {
         prefs.edit().putString(key, gson.toJson(value)).apply()
+        // servers, favourites and settings are copied to the safe backup automatically
+        if (key == "profiles" || key == "favorites" || key == "settings") BackupVault.schedule()
     }
 
     // ---------------- profiles ----------------
@@ -152,14 +159,27 @@ object ProfileStore {
     }
 
     // ---------------- backup ----------------
-    fun exportJson(): String =
-        gson.toJson(Backup(profiles = profiles.value, favorites = favorites.value, settings = settings.value))
+    fun exportJson(): String {
+        val dir = playlistDir().absolutePath
+        val files = profiles.value.filter { it.portalUrl.startsWith(dir) }.mapNotNull { p ->
+            val f = java.io.File(p.portalUrl)
+            runCatching { f.name to f.readText() }.getOrNull()?.takeIf { it.second.length < 8_000_000 }
+        }.toMap()
+        return gson.toJson(Backup(profiles = profiles.value, favorites = favorites.value, settings = settings.value, files = files))
+    }
 
     /** Merges a backup; returns number of profiles imported. */
     fun importJson(json: String): Int {
         val b = gson.fromJson(json, Backup::class.java) ?: return 0
+        // imported playlists come back into this installation's folder
+        val dir = playlistDir()
+        b.files.orEmpty().forEach { (name, text) -> runCatching { java.io.File(dir, name.substringAfterLast('/')).writeText(text) } }
         var n = 0
-        b.profiles.forEach { saveProfile(it); n++ }
+        b.profiles.forEach { p ->
+            val fixed = if (p.portalUrl.contains("/playlists/") && b.files.orEmpty().containsKey(p.portalUrl.substringAfterLast('/')))
+                p.copy(portalUrl = java.io.File(dir, p.portalUrl.substringAfterLast('/')).absolutePath) else p
+            saveProfile(fixed); n++
+        }
         val merged = (favorites.value + b.favorites).distinctBy { it.profileId + key(it.entry) }
         favorites.value = merged
         write("favorites", merged)

@@ -6,11 +6,19 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import com.newlife.tv.data.ProfileStore
+import com.newlife.tv.data.BackupVault
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 
-class NewLifeApp : Application() {
+class NewLifeApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         ProfileStore.init(this)
+        BackupVault.init(this)
+        // reinstalled / data cleared: bring the servers back from the safe copy
+        restoredServers = runCatching { BackupVault.autoRestore() }.getOrDefault(0)
         lockAdminAfterUpdate()
         installCrashLogger()
         if (Build.VERSION.SDK_INT >= 26) {
@@ -18,6 +26,14 @@ class NewLifeApp : Application() {
             nm.createNotificationChannel(NotificationChannel(CH_REC, "Recordings / التسجيلات", NotificationManager.IMPORTANCE_LOW))
         }
     }
+
+    /** Logos and posters: memory + disk cache so lists scroll smoothly and open fast the next time. */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.15).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(200L * 1024 * 1024).build() }
+        .respectCacheHeaders(false)
+        .crossfade(false)
+        .build()
 
     /** After every install or update the hidden menus (device data, recordings, VPN) are hidden again: "B". */
     private fun lockAdminAfterUpdate() {
@@ -49,6 +65,8 @@ class NewLifeApp : Application() {
     }
 
     companion object {
+        /** Servers brought back automatically at start (shown once to the user). */
+        @Volatile var restoredServers = 0
         const val CH_REC = "recordings"
         const val CRASH_FILE = "last_crash.txt"
     }

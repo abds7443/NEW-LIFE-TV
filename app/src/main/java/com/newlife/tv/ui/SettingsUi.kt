@@ -57,6 +57,7 @@ private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, current
 @Composable
 fun SettingsContent(vm: MainViewModel) {
     val s by ProfileStore.settings.collectAsState()
+    val pctx = androidx.compose.ui.platform.LocalContext.current
     fun update(t: (AppSettings) -> AppSettings) = ProfileStore.updateSettings(t)
     val yesNo = listOf(true to L.t("نعم", "Yes"), false to L.t("لا", "No"))
 
@@ -74,7 +75,7 @@ fun SettingsContent(vm: MainViewModel) {
         ) { v -> update { it.copy(playerEngine = v, externalPlayer = false) } }
         ChoiceRow(
             L.t("المشغل الخارجي المفضل", "Preferred external player"),
-            com.newlife.tv.player.ExternalPlayer.KNOWN,
+            remember { com.newlife.tv.player.ExternalPlayer.installed(pctx) },
             s.externalPackage,
         ) { v -> update { it.copy(externalPackage = v) } }
         ChoiceRow(L.t("صورة في صورة تلقائياً عند الخروج", "Auto picture-in-picture on Home"), yesNo, s.autoPip) { v -> update { it.copy(autoPip = v) } }
@@ -161,6 +162,14 @@ fun SettingsContent(vm: MainViewModel) {
         Text(L.t("احفظ كل الاشتراكات (مع MAC والبيانات) والمفضلة في ملف، واسترجعها على جهاز آخر.",
             "Save all subscriptions (incl. MAC & device data) and favorites to a file and restore them on another device."), color = Palette.Text2)
         Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { BackupButtons(vm) }
+        }
+        SectionTitle(L.t("🔒 حماية السيرفرات", "🔒 Servers protection"), Modifier.padding(top = 16.dp))
+        Text(L.t("كل سيرفر تضيفه يُحفظ تلقائياً بنسخة مشفّرة في: Download/NewLifeTV/newlife_servers.nltv — تبقى بعد حذف البرنامج أو إعادة تثبيته أو تحديث الجهاز، ويمكن نقلها لجهاز جديد. كما يحفظها أندرويد في نسخ Google الاحتياطية إن كانت مفعّلة.",
+            "Every server you add is saved automatically (encrypted) in Download/NewLifeTV/newlife_servers.nltv — it stays after uninstalling, reinstalling or updating the device, and can be moved to a new device. Android's Google backup also keeps it when enabled."),
+            color = Palette.Text2, fontSize = 12.sp)
+        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RestoreSavedButton(vm)
+            NButton(L.t("💾 حفظ الآن", "💾 Save now")) { com.newlife.tv.data.BackupVault.schedule(); vm.toast = L.t("سيتم الحفظ خلال ثوانٍ ✓", "Saving in a few seconds ✓") }
         }
 
         SectionTitle(L.t("تحديث البرنامج", "App update"), Modifier.padding(top = 16.dp))
