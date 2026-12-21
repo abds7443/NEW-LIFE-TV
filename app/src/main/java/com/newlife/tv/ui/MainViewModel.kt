@@ -797,10 +797,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val p = provider ?: return
         val key = needsPin(e)
         if (key != null) { withUnlock(key, L.t("هذه القناة مقفلة", "This item is locked")) { play(context, e, list) }; return }
+        if (e.kind != ContentKind.LIVE) toast = L.t("جارٍ فتح: ", "Opening: ") + e.title
+        com.newlife.tv.data.ErrorLog.step("play ${e.kind}: ${e.title}")
         viewModelScope.launch {
             try {
-                val req = p.resolve(e)
+                val req = kotlinx.coroutines.withTimeout(20_000) { p.resolve(e) }
                 launchPlayer(context, req, e, if (e.kind == ContentKind.LIVE) list else emptyList())
+            } catch (ex: kotlinx.coroutines.TimeoutCancellationException) {
+                toast = L.t("الخادم لم يرد في الوقت المحدد", "The server did not answer in time")
+                com.newlife.tv.data.ErrorLog.log("play", "timeout", e.title, activeProfile?.displayName() ?: "")
             } catch (ex: CancellationException) {
                 throw ex
             } catch (ex: Exception) {

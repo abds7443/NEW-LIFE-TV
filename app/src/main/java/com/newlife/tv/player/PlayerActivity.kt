@@ -430,7 +430,7 @@ class PlayerActivity : ComponentActivity() {
         }
         startJob?.cancel()
         startJob = lifecycleScope.launch {
-            val wait = if (isLive) START_TIMEOUT_MS else START_TIMEOUT_MS * 2
+            val wait = if (isLive) START_TIMEOUT_MS else START_TIMEOUT_MS + 5_000
             delay(wait)
             if (!ready) onEngineError(L.t("لم تبدأ الصورة خلال ${wait / 1000} ثانية", "No picture after ${wait / 1000} seconds") + " (${e.name})", containerIssue = isLive)
         }
@@ -536,6 +536,11 @@ class PlayerActivity : ComponentActivity() {
         if (isFinishing || isDestroyed) return
         startJob?.cancel()
         val r = req ?: return
+        attempt++
+        // every failed try is written to the Doctor report (not only the last one)
+        com.newlife.tv.data.ErrorLog.log("player", L.t("محاولة ", "Try ") + "$attempt: " + msg.lines().first(),
+            msg + "\n" + r.url, prov?.profile?.displayName() ?: "")
+        info.text = L.t("محاولة ", "Try ") + "$attempt — " + msg.lines().first()
         spinner.visibility = View.GONE
         if (engineKind == ENGINE_EXO && containerIssue && isLive && !forceHls && !r.url.contains("m3u8", true) && r.url.startsWith("http")) {
             forceHls = true
@@ -582,6 +587,8 @@ class PlayerActivity : ComponentActivity() {
      * Movies: waits a little before the next try, so the server has closed the previous
      * connection (subscriptions with 1 connection refuse a second one for a few seconds).
      */
+    private var attempt = 0
+
     private fun retryLater(block: () -> Unit) {
         engine?.release(); engine = null
         if (isLive) { block(); return }
@@ -1274,7 +1281,9 @@ class PlayerActivity : ComponentActivity() {
                         PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
                         PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
                     )
-                    onEngineError("ExoPlayer: ${error.errorCodeName}\n${error.cause?.message ?: error.message ?: ""}", containerIssue)
+                    val http = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                    onEngineError("ExoPlayer: ${error.errorCodeName}" + (http?.let { " (HTTP $it)" } ?: "") +
+                        "\n${error.cause?.message ?: error.message ?: ""}", containerIssue)
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
