@@ -327,6 +327,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ================================================================ quick add / export
     var quickAddOpen by mutableStateOf(false)
+    /** "Receive from phone" window (local web page + QR code). */
+    var receiveOpen by mutableStateOf(false)
     var exportProfile by mutableStateOf<Profile?>(null)
 
     /**

@@ -41,12 +41,31 @@ class MainActivity : FragmentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         setContent { NewLifeTheme { AppRoot(vm) } }
+        if (savedInstanceState == null) handleShare(intent)
         // Auto-connect the VPN if the user enabled it and already allowed the VPN permission.
         val st = ProfileStore.settings.value
         if (savedInstanceState == null && st.vpnAutoConnect && st.vpnConfigs.isNotEmpty() &&
             com.newlife.tv.net.VpnManager.permissionIntent(this) == null &&
             com.newlife.tv.net.VpnManager.state.value != com.newlife.tv.net.VpnManager.State.ON
         ) vm.vpnConnect()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleShare(intent)
+    }
+
+    /** A link / text / TXT-M3U file shared to the app from another app: added as servers. */
+    private fun handleShare(i: android.content.Intent?) {
+        if (i?.action != android.content.Intent.ACTION_SEND) return
+        val text = i.getStringExtra(android.content.Intent.EXTRA_TEXT)
+        @Suppress("DEPRECATION")
+        val stream = i.getParcelableExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM)
+        when {
+            !text.isNullOrBlank() -> vm.quickAdd(text, "", i.getStringExtra(android.content.Intent.EXTRA_SUBJECT).orEmpty())
+            stream != null -> vm.importFile(stream, stream.lastPathSegment?.substringAfterLast('/') ?: "playlist")
+        }
+        i.action = null
     }
 }
 

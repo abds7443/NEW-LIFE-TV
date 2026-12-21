@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -146,6 +148,64 @@ fun SimpleEditDialog(vm: MainViewModel, initial: Profile) {
         dismissButton = { TextButton(onClick = { vm.simpleEdit = null }) { Text(L.t("إلغاء", "Cancel")) } },
     )
 }
+
+/**
+ * Send from phone: the box shows a QR code; the phone (same Wi-Fi) opens the page, pastes links or
+ * picks a TXT / M3U file, and they are added here at once. The page works only while this is open.
+ */
+@Composable
+fun ReceiveDialog(vm: MainViewModel) {
+    var url by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var received by remember { mutableStateOf(0) }
+    DisposableEffect(Unit) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        url = com.newlife.tv.net.LinkReceiver.start { text ->
+            main.post { vm.quickAdd(text, "", L.t("من الموبايل", "From phone")); received++ }
+        }
+        failed = url == null
+        onDispose { com.newlife.tv.net.LinkReceiver.stop() }
+    }
+    val qr = remember(url) { url?.let { qrBitmap(it, 480) } }
+    AlertDialog(
+        onDismissRequest = { vm.receiveOpen = false },
+        title = { Text(L.t("📲 استقبال الروابط من الموبايل", "📲 Receive links from a phone")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (failed) {
+                    Text(L.t("الجهاز غير متصل بشبكة محلية (واي فاي أو كابل). اتصل بالشبكة ثم أعد المحاولة.",
+                        "This device is not on a local network (Wi-Fi or cable). Connect and try again."), color = Palette.Danger)
+                } else {
+                    Text(L.t("1) اجعل الموبايل على نفس شبكة الواي فاي\n2) امسح الرمز بكاميرا الموبايل أو اكتب العنوان في المتصفح\n3) الصق الروابط أو اختر ملف TXT / M3U واضغط إرسال",
+                        "1) Put the phone on the same Wi-Fi\n2) Scan the code with the phone camera or type the address in its browser\n3) Paste links or choose a TXT / M3U file and press Send"),
+                        color = Palette.Text2, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    qr?.let {
+                        androidx.compose.foundation.Image(it.asImageBitmap(), null,
+                            modifier = Modifier.size(220.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(6.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(url ?: "…", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.Gold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(if (received == 0) L.t("⏳ بانتظار الإرسال من الموبايل…", "⏳ Waiting for the phone…")
+                        else L.t("✅ وصلت $received رسالة — السيرفرات أُضيفت", "✅ $received received — servers added"),
+                        color = if (received == 0) Palette.Text2 else Palette.Accent)
+                    Text(L.t("يعمل فقط أثناء فتح هذه النافذة، وبرمز خاص لكل مرة.", "Works only while this window is open, with a new code each time."),
+                        color = Palette.Text2, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { vm.receiveOpen = false }) { Text(L.t("إغلاق", "Close")) } },
+    )
+}
+
+private fun qrBitmap(text: String, size: Int): android.graphics.Bitmap? = runCatching {
+    val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size,
+        mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
+    val px = IntArray(size * size) { i -> if (m.get(i % size, i / size)) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+    android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888)
+}.getOrNull()
 
 /** Picks a TXT / M3U / M3U8 file (device, memory card or USB) and adds what it contains. */
 @Composable
@@ -279,6 +339,7 @@ fun ProfilesScreen(vm: MainViewModel) {
             if (!hide) NButton(L.t("إضافة اشتراك", "Add subscription"), Icons.Filled.Add, primary = true) { vm.push(Screen.Edit(null)) }
             NButton(L.t("⚡ إضافة سريعة (لصق روابط)", "⚡ Quick add (paste links)"), primary = hide) { vm.quickAddOpen = true }
             ImportFileButton(vm)
+            NButton(L.t("📲 استقبال من الموبايل", "📲 Receive from phone")) { vm.receiveOpen = true }
             val prog = vm.serversProgress
             if (prog == null) NButton(L.t("🩺 فحص السيرفرات", "🩺 Check servers")) { vm.checkServers() }
             else NButton(L.t("⏹ إيقاف الفحص ${prog.first}/${prog.second}", "⏹ Stop check ${prog.first}/${prog.second}")) { vm.cancelServersCheck() }
@@ -364,6 +425,7 @@ fun ProfilesScreen(vm: MainViewModel) {
 
     if (showFree) FreePackagesDialog(vm) { showFree = false }
     if (vm.quickAddOpen) QuickAddDialog(vm)
+    if (vm.receiveOpen) ReceiveDialog(vm)
     vm.simpleEdit?.let { SimpleEditDialog(vm, it) }
     if (vm.confirmDeleteDead) {
         val dead = vm.deadServers()
