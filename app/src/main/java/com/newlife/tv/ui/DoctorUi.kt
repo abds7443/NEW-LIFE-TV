@@ -290,8 +290,11 @@ private suspend fun movieTest(ctx: android.content.Context, add: (Boolean, Strin
     val cats = p.categories(com.newlife.tv.data.ContentKind.VOD)
     add(true, L.t("مجموعات الأفلام: ", "Movie groups: ") + cats.size)
     var movie: com.newlife.tv.data.MediaEntry? = null
-    for (c in cats.filter { it.id != com.newlife.tv.net.IptvProvider.ALL }.take(4)) {
-        movie = runCatching { p.entries(com.newlife.tv.data.ContentKind.VOD, c.id).firstOrNull() }.getOrNull()
+    // a normal movie (not 8K / 4K: the box may not decode those)
+    val big = Regex("(?i)\\b(8k|4k|uhd|2160|hdr)\\b")
+    val ordered = cats.filter { it.id != com.newlife.tv.net.IptvProvider.ALL }.let { l -> l.filter { !big.containsMatchIn(it.title) } + l.filter { big.containsMatchIn(it.title) } }
+    for (c in ordered.take(6)) {
+        movie = runCatching { p.entries(com.newlife.tv.data.ContentKind.VOD, c.id).let { l -> l.firstOrNull { !big.containsMatchIn(it.title) } ?: l.firstOrNull() } }.getOrNull()
         if (movie != null) break
     }
     if (movie == null) { add(false, L.t("✖ لم أجد أي فيلم في المجموعات", "✖ No movie found in the groups")); return }
@@ -299,25 +302,30 @@ private suspend fun movieTest(ctx: android.content.Context, add: (Boolean, Strin
     val req = p.resolve(movie)
     val links = (listOf(req.url) + com.newlife.tv.net.Alternates.get(req.url)).distinct().take(6)
     add(true, "UA: " + com.newlife.tv.net.MovieTest.shortUa(req.userAgent) + "  —  " + req.userAgent.take(60))
-    links.forEachIndexed { i, u ->
-        val l = com.newlife.tv.net.MovieTest.probe(u, req.userAgent)
+    var working: String? = null
+    for ((i, u) in links.withIndex()) {
+        val l = kotlinx.coroutines.withTimeoutOrNull(15_000) { com.newlife.tv.net.MovieTest.probe(u, req.userAgent) }
+            ?: com.newlife.tv.net.MovieTest.Line(false, "✖ timeout")
         add(l.ok, "${i + 1}) " + ErrorLog.hideSecrets(u).substringAfter("://").take(70))
         add(l.ok, "    " + l.text)
         kotlinx.coroutines.delay(2500)
+        if (l.ok) { working = u; break }
     }
-    // same first link with other player identities
-    for (ua in com.newlife.tv.data.DeviceIdentity.playerUaCandidates().filter { it != req.userAgent }.take(4)) {
-        val l = com.newlife.tv.net.MovieTest.probe(req.url, ua)
-        add(l.ok, "UA ${com.newlife.tv.net.MovieTest.shortUa(ua)}: " + l.text)
+    // real playback test with the player of the app (no picture, sound off)
+    val w = working
+    if (w != null) {
+        add(true, L.t("▶ تجربة تشغيل حقيقية بـ ExoPlayer (حتى 30 ثانية)…", "▶ Real playback test with ExoPlayer (up to 30 s)…"))
+        com.newlife.tv.player.PlayTest.exo(ctx, w, req.userAgent, add)
         kotlinx.coroutines.delay(2500)
-    }
+    } else add(false, L.t("✖ لا يوجد رابط يعمل لهذا الفيلم", "✖ No working link for this movie"))
     // one live channel to compare
     runCatching {
         val lc = p.categories(com.newlife.tv.data.ContentKind.LIVE).firstOrNull { it.id != com.newlife.tv.net.IptvProvider.ALL }
         val ch = lc?.let { p.entries(com.newlife.tv.data.ContentKind.LIVE, it.id).firstOrNull() }
         if (ch != null) {
             val r = p.resolve(ch)
-            val l = com.newlife.tv.net.MovieTest.probe(r.url, r.userAgent)
+            val l = kotlinx.coroutines.withTimeoutOrNull(15_000) { com.newlife.tv.net.MovieTest.probe(r.url, r.userAgent) }
+                ?: com.newlife.tv.net.MovieTest.Line(false, "✖ timeout")
             add(l.ok, L.t("قناة مباشرة للمقارنة: ", "Live channel to compare: ") + l.text)
         }
     }
