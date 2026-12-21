@@ -94,6 +94,7 @@ fun AppRoot(vm: MainViewModel) {
                     is Screen.SeriesDetail -> SeriesScreen(vm, s.entry)
                     Screen.Settings -> SettingsPage(vm)
                     is Screen.Relax -> RelaxScreen(vm, s.sleep)
+                    Screen.Doctor -> DoctorScreen(vm)
                 }
                 PinDialog(vm)
                 ItemMenuDialog(vm)

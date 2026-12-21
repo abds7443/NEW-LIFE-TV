@@ -24,6 +24,7 @@ object SoundEngine {
         NIGHT("🦗", "ليل وصراصير", "Night crickets"),
         BROWN("🌫", "ضوضاء بنية (للنوم)", "Brown noise (sleep)"),
         DELTA("🎧", "نغمة دلتا للنوم العميق (سماعات)", "Delta tone for deep sleep (headphones)"),
+        LULLABY("🎹", "موسيقى نوم هادئة", "Calm sleep music"),
     }
 
     private const val SR = 44100
@@ -137,6 +138,7 @@ object SoundEngine {
         Sound.NIGHT -> Night()
         Sound.BROWN -> BrownNoise()
         Sound.DELTA -> Delta()
+        Sound.LULLABY -> Lullaby()
     }
 
     // ===================================================================== generators
@@ -298,6 +300,58 @@ object SoundEngine {
     private class BrownNoise : Gen() {
         val bl = Brown(rnd); val br = Brown(rnd)
         override fun step() { l = bl.next() * 0.6f; r = br.next() * 0.6f }
+    }
+
+    /**
+     * Slow ambient sleep music: warm pad chords (Cmaj7 → Am7 → Fmaj7 → G6, 12 s each, cross-faded)
+     * with a soft bell playing a note of the pentatonic scale every few seconds. Tempo ~ resting heart.
+     */
+    private class Lullaby : Gen() {
+        val chords = arrayOf(
+            floatArrayOf(130.81f, 164.81f, 196.00f, 246.94f),
+            floatArrayOf(110.00f, 130.81f, 164.81f, 196.00f),
+            floatArrayOf(87.31f, 110.00f, 130.81f, 164.81f),
+            floatArrayOf(98.00f, 123.47f, 146.83f, 164.81f),
+        )
+        val ph = Array(4) { DoubleArray(8) }
+        val notes = floatArrayOf(523.25f, 587.33f, 659.25f, 783.99f, 880.00f, 392.00f)
+        var bellPh = 0.0; var bellF = 0f; var bellAmp = 0f; var bellPan = 0.5f; var nextBell = SR * 4
+        val chordSec = 12f; val fadeSec = 4f
+
+        private fun voice(c: Int, w: Float) {
+            if (w <= 0.001f) return
+            val ch = chords[c]
+            for (k in 0 until 4) {
+                ph[c][2 * k] += 2 * PI * ch[k] / SR
+                ph[c][2 * k + 1] += 2 * PI * ch[k] * 1.004 / SR
+                val a = sin(ph[c][2 * k]).toFloat(); val b = sin(ph[c][2 * k + 1]).toFloat()
+                val v = 0.075f * w
+                l += (a * 0.65f + b * 0.35f) * v
+                r += (a * 0.35f + b * 0.65f) * v
+            }
+        }
+
+        override fun step() {
+            l = 0f; r = 0f
+            val pos = sec / chordSec
+            val i = pos.toInt() % 4
+            val into = (pos - pos.toInt()) * chordSec
+            val x = if (into > chordSec - fadeSec) (into - (chordSec - fadeSec)) / fadeSec else 0f
+            voice(i, kotlin.math.cos(x * PI / 2).toFloat())
+            voice((i + 1) % 4, sin(x * PI / 2).toFloat())
+            val breathe = 0.82f + 0.18f * sin(2 * PI * sec / 8.0).toFloat()
+            l *= breathe; r *= breathe
+            if (--nextBell <= 0) {
+                bellF = notes[rnd.nextInt(notes.size)]; bellAmp = 0.11f; bellPan = 0.2f + rnd.nextFloat() * 0.6f
+                nextBell = (SR * (3.5f + rnd.nextFloat() * 4f)).toInt()
+            }
+            if (bellAmp > 0.0005f) {
+                bellPh += 2 * PI * bellF / SR
+                val b = (sin(bellPh) + 0.25 * sin(2 * bellPh)).toFloat() * bellAmp
+                bellAmp *= 0.99992f
+                l += b * (1f - bellPan); r += b * bellPan
+            }
+        }
     }
 
     /** 200 Hz left / 202.5 Hz right: the ear perceives a slow 2.5 Hz beat (delta range). */

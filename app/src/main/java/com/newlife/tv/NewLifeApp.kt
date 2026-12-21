@@ -16,6 +16,7 @@ class NewLifeApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         ProfileStore.init(this)
+        com.newlife.tv.data.ErrorLog.init(this)
         BackupVault.init(this)
         // reinstalled / data cleared: bring the servers back from the safe copy
         restoredServers = runCatching { BackupVault.autoRestore() }.getOrDefault(0)

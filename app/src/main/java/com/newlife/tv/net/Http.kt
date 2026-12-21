@@ -23,6 +23,21 @@ object Http {
             .build()
     }
 
+    /**
+     * Client for the video itself: no connection kept open after use, so an IPTV line limited to
+     * one connection does not see "two viewers" (the lists keep using [client]).
+     */
+    val streamClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .build()
+    }
+
     fun request(url: String, headers: Map<String, String>): Request {
         val b = Request.Builder().url(url)
         headers.forEach { (k, v) -> if (v.isNotEmpty()) b.header(k, v) }

@@ -30,6 +30,12 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
     private val user: String
     private val pass: String
     private var serverTz: String = TimeZone.getDefault().id
+    /**
+     * Streaming server announced by the panel (server_info url/port). Many providers log in through a
+     * front address (e.g. a Cloudflare "cf." name) but stream movies from the real server: that is
+     * what other apps use, so it is tried first for movies and series.
+     */
+    @Volatile private var streamBase: String? = null
     private val cache = ConcurrentHashMap<String, List<MediaEntry>>()
 
     init {
@@ -60,6 +66,14 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
         if (ui == null || ui.s("auth") == "0") throw IOException(L.t("اسم المستخدم أو كلمة المرور غير صحيحة", "Wrong username or password"))
         val si = js.get("server_info").obj()
         serverTz = si.s("timezone").ifBlank { serverTz }
+        streamBase = runCatching {
+            val host = si.s("url").trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+            if (host.isBlank()) null else {
+                val proto = si.s("server_protocol").ifBlank { "http" }
+                val port = if (proto == "https") si.s("https_port").ifBlank { "443" } else si.s("port").ifBlank { "80" }
+                "$proto://${host.substringBefore(':')}:$port"
+            }
+        }.getOrNull()?.takeIf { it.trimEnd('/') != base.trimEnd('/') }
         val exp = ui.l("exp_date")
         AccountInfo(listOf(
             L.t("النوع", "Type") to "Xtream Codes",
@@ -140,20 +154,40 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
         }.sortedBy { it.number }
     }
 
-    override suspend fun resolve(entry: MediaEntry): PlayRequest {
-        val url = when (entry.kind) {
-            ContentKind.LIVE -> "$base/live/$user/$pass/${entry.id}.${if (profile.outputFormat == "m3u8") "m3u8" else "ts"}"
-            ContentKind.VOD -> "$base/movie/$user/$pass/${entry.id}.${entry.extension.ifBlank { "mp4" }}"
-            ContentKind.SERIES -> "$base/series/$user/$pass/${entry.id}.${entry.extension.ifBlank { "mp4" }}"
-        }
-        return PlayRequest(url, userAgent = playerUa, title = entry.title, isLive = entry.kind == ContentKind.LIVE)
+    /**
+     * Links for a movie / episode: the real streaming server first, then the login address, each
+     * with the file type given by the panel and then the other usual ones.
+     */
+    private fun vodLinks(path: String, id: String, ext: String): List<String> {
+        val exts = (listOf(ext.ifBlank { "mp4" }) + listOf("mp4", "mkv", "ts", "m3u8")).distinct()
+        val bases = listOfNotNull(streamBase, base).distinct()
+        val out = ArrayList<String>()
+        exts.take(1).forEach { e -> bases.forEach { b -> out += "$b/$path/$user/$pass/$id.$e" } }
+        exts.drop(1).forEach { e -> out += "${bases.first()}/$path/$user/$pass/$id.$e" }
+        return out.distinct()
     }
 
-    override suspend fun resolveEpisode(series: MediaEntry, season: Season, episode: Episode): PlayRequest =
-        PlayRequest(
-            "$base/series/$user/$pass/${episode.id}.${episode.extension.ifBlank { "mp4" }}",
-            userAgent = playerUa, title = "${series.title} - S${season.number}E${episode.number} ${episode.title}",
+    override suspend fun resolve(entry: MediaEntry): PlayRequest {
+        if (entry.kind == ContentKind.LIVE) {
+            val ext = if (profile.outputFormat == "m3u8") "m3u8" else "ts"
+            val url = "$base/live/$user/$pass/${entry.id}.$ext"
+            val alt = listOfNotNull(
+                "$base/live/$user/$pass/${entry.id}.${if (ext == "ts") "m3u8" else "ts"}",
+                streamBase?.let { "$it/live/$user/$pass/${entry.id}.$ext" },
+            )
+            return PlayRequest(url, userAgent = playerUa, title = entry.title, isLive = true, alternates = alt)
+        }
+        val links = vodLinks(if (entry.kind == ContentKind.VOD) "movie" else "series", entry.id, entry.extension)
+        return PlayRequest(links.first(), userAgent = playerUa, title = entry.title, alternates = links.drop(1))
+    }
+
+    override suspend fun resolveEpisode(series: MediaEntry, season: Season, episode: Episode): PlayRequest {
+        val links = vodLinks("series", episode.id, episode.extension)
+        return PlayRequest(
+            links.first(), userAgent = playerUa, alternates = links.drop(1),
+            title = "${series.title} - S${season.number}E${episode.number} ${episode.title}",
         )
+    }
 
     override suspend fun epg(entry: MediaEntry): List<EpgProgram> = withContext(Dispatchers.IO) {
         val list = runCatching {

@@ -360,7 +360,7 @@ class MultiViewActivity : ComponentActivity() {
 
         private fun play(r: PlayRequest, f: Favorite) {
             val ua = r.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }
-            val http = OkHttpDataSource.Factory(Http.client).setUserAgent(ua).setDefaultRequestProperties(r.headers)
+            val http = OkHttpDataSource.Factory(Http.streamClient).setUserAgent(ua).setDefaultRequestProperties(r.headers)
             val extractors = DefaultExtractorsFactory().setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
             )

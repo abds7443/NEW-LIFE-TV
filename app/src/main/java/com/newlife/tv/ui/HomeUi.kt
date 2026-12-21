@@ -108,6 +108,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import java.io.File
 
@@ -194,6 +195,7 @@ fun HomeScreen(vm: MainViewModel) {
             RailItem(Icons.Filled.Spa, L.t("استرخاء", "Relax"), false) { vm.push(Screen.Relax(sleep = false)) }
             RailItem(Icons.Filled.Bedtime, L.t("النوم العميق", "Deep sleep"), false) { vm.push(Screen.Relax(sleep = true)) }
             RailItem(Icons.Filled.Refresh, L.t("تحديث", "Refresh"), false) { vm.refresh() }
+            RailItem(Icons.Filled.HealthAndSafety, L.t("🩺 تقرير الطبيب", "🩺 Doctor report"), false) { vm.push(Screen.Doctor) }
             RailItem(Icons.Filled.SwapHoriz, L.t("🔄 تبديل السيرفر (Switch)", "🔄 Switch server"), false) { vm.switchOpen = true }
             RailItem(Icons.Filled.Logout, L.t("تسجيل الخروج (Log out)", "Log out"), false) { vm.logout() }
             val exitCtx = LocalContext.current

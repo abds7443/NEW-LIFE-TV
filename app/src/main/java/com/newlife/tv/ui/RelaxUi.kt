@@ -64,7 +64,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
 
-private enum class Scene { RAIN, SEA, FOREST, STREAM, FIRE, NIGHT, CLOUDS, SLEEP }
+private enum class Scene { RAIN, SEA, FOREST, STREAM, FIRE, NIGHT, CLOUDS, SLEEP, MOON_CANDLE }
 
 private fun sceneFor(s: Sound?, sleep: Boolean): Scene = when (s) {
     Sound.RAIN -> Scene.RAIN
@@ -74,7 +74,8 @@ private fun sceneFor(s: Sound?, sleep: Boolean): Scene = when (s) {
     Sound.FIRE -> Scene.FIRE
     Sound.NIGHT -> Scene.NIGHT
     Sound.WIND -> Scene.CLOUDS
-    else -> if (sleep) Scene.SLEEP else Scene.NIGHT
+    Sound.LULLABY -> Scene.MOON_CANDLE
+    else -> if (sleep) Scene.MOON_CANDLE else Scene.NIGHT
 }
 
 /** Pseudo-random 0..1 from an index (stable positions for particles). */
@@ -105,7 +106,7 @@ fun RelaxScreen(vm: MainViewModel, sleep: Boolean) {
     // start with a preset
     LaunchedEffect(Unit) {
         SoundEngine.setMix(
-            if (sleep) mapOf(Sound.SEA to 0.45f, Sound.BROWN to 0.25f)
+            if (sleep) mapOf(Sound.LULLABY to 0.55f, Sound.NIGHT to 0.12f, Sound.BROWN to 0.12f)
             else mapOf(Sound.RAIN to 0.7f, Sound.BIRDS to 0.35f)
         )
     }
@@ -156,7 +157,7 @@ fun RelaxScreen(vm: MainViewModel, sleep: Boolean) {
     ) {
         if (!dark) {
             Canvas(Modifier.fillMaxSize()) { drawScene(scene, t) }
-            if (sleep) Box(Modifier.fillMaxSize().background(Color(0x33FF6A00))) // warm night light
+            if (sleep && scene != Scene.MOON_CANDLE) Box(Modifier.fillMaxSize().background(Color(0x33FF6A00))) // warm night light
         }
 
         // clock
@@ -357,6 +358,7 @@ private fun DrawScope.drawScene(scene: Scene, t: Float) {
                 drawPath(p, Color(0xFF050608))
             }
         }
+        Scene.MOON_CANDLE -> drawMoonCandle(t)
         Scene.CLOUDS -> {
             sky(Color(0xFF4A6FA5), Color(0xFF9DB9E0), Color(0xFFDCE8F5))
             for (i in 0 until 8) {
@@ -367,4 +369,70 @@ private fun DrawScope.drawScene(scene: Scene, t: Float) {
             }
         }
     }
+}
+
+/** Night field under a glowing moon, with floating light seeds and a candle burning in front. */
+private fun DrawScope.drawMoonCandle(t: Float) {
+    val w = size.width; val hgt = size.height
+    sky(Color(0xFF01030A), Color(0xFF041024), Color(0xFF07202A))
+    // stars
+    for (i in 0 until 140) {
+        val tw = 0.45f + 0.55f * sin(t * (0.4f + h(i, 3) * 1.6f) + i.toDouble()).toFloat()
+        drawCircle(Color.White.copy(alpha = 0.55f * tw), 0.8f + h(i, 4) * 1.4f, Offset(h(i) * w, h(i, 1) * hgt * 0.55f))
+    }
+    // moon with a soft teal halo
+    val mc = Offset(w * 0.5f, hgt * 0.2f); val mr = hgt * 0.085f
+    drawCircle(Brush.radialGradient(listOf(Color(0x5540E0D0), Color(0x1A40E0D0), Color.Transparent), mc, mr * 3.2f), mr * 3.2f, mc)
+    drawCircle(Brush.radialGradient(listOf(Color(0xFFBFF6F0), Color(0xFF5FC9C4), Color(0xFF2B7C86)), mc, mr), mr, mc)
+    for (k in 0 until 7) drawCircle(Color(0x332B5F6A), mr * (0.08f + h(k, 11) * 0.12f),
+        Offset(mc.x + (h(k, 12) - 0.5f) * mr * 1.3f, mc.y + (h(k, 13) - 0.5f) * mr * 1.3f))
+    // drifting dark clouds
+    for (i in 0 until 6) {
+        val cw = w * (0.22f + h(i, 21) * 0.2f)
+        val x = ((h(i, 22) + t * (0.004f + h(i, 23) * 0.006f)) % 1.4f) * w - cw * 0.5f
+        val y = hgt * (0.12f + h(i, 24) * 0.25f)
+        for (k in 0 until 5) drawCircle(Color(0xCC040A16), cw * (0.12f + 0.04f * (k % 3)), Offset(x + k * cw * 0.18f, y - (k % 2) * 14f))
+    }
+    // hills
+    for (layer in 0 until 2) {
+        val base = hgt * (0.58f + layer * 0.07f)
+        val path = Path().apply {
+            moveTo(0f, hgt); var x = 0f
+            while (x <= w) { lineTo(x, base + (22f + layer * 14f) * sin(x / w * (3.0 + layer * 2) + layer).toFloat()); x += 16f }
+            lineTo(w, hgt); close()
+        }
+        drawPath(path, if (layer == 0) Color(0xFF06141C) else Color(0xFF030B10))
+    }
+    // glowing seeds in the field (gently pulsing, a few drifting upward)
+    for (i in 0 until 170) {
+        val depth = h(i, 31)
+        val px = h(i, 32) * w
+        val rise = if (i % 9 == 0) ((t * 0.02f + h(i, 33)) % 1f) * hgt * 0.25f else 0f
+        val py = hgt * (0.64f + depth * 0.34f) - rise
+        val pulse = 0.5f + 0.5f * sin(t * (0.6f + h(i, 34)) + i.toDouble()).toFloat()
+        val rr = (1.2f + depth * 3.2f) * (0.7f + 0.3f * pulse)
+        drawCircle(Brush.radialGradient(listOf(Color(0xAA5CF2FF), Color.Transparent), Offset(px, py), rr * 4f), rr * 4f, Offset(px, py))
+        drawCircle(Color(0xFFB8FBFF).copy(alpha = 0.5f + 0.5f * pulse), rr * 0.6f, Offset(px, py))
+    }
+    // candle in front, with a flickering flame and warm glow
+    val cx = w * 0.82f; val baseY = hgt * 0.97f
+    val cw2 = w * 0.035f; val ch = hgt * 0.2f
+    val flick = 0.88f + 0.07f * sin(t * 11.0).toFloat() + 0.05f * sin(t * 4.3 + 1.0).toFloat()
+    val flameC = Offset(cx, baseY - ch - hgt * 0.035f)
+    drawCircle(Brush.radialGradient(listOf(Color(0x66FFB347), Color(0x22FF8A00), Color.Transparent), flameC, hgt * 0.42f * flick), hgt * 0.42f * flick, flameC)
+    drawRect(Brush.verticalGradient(listOf(Color(0xFFFFF1D6), Color(0xFFE8CFA2)), startY = baseY - ch, endY = baseY),
+        Offset(cx - cw2 / 2, baseY - ch), Size(cw2, ch))
+    drawRect(Color(0x33FFFFFF), Offset(cx - cw2 / 2, baseY - ch), Size(cw2 * 0.25f, ch))
+    drawLine(Color(0xFF2A1A10), Offset(cx, baseY - ch), Offset(cx, baseY - ch - hgt * 0.012f), 2.5f)
+    val fh = hgt * 0.055f * flick; val fw = cw2 * 0.42f
+    val sway = 3f * sin(t * 2.7).toFloat()
+    val flame = Path().apply {
+        moveTo(cx, baseY - ch - hgt * 0.008f)
+        cubicTo(cx - fw, baseY - ch - fh * 0.3f, cx - fw * 0.4f + sway, baseY - ch - fh * 0.8f, cx + sway, baseY - ch - fh)
+        cubicTo(cx + fw * 0.4f + sway, baseY - ch - fh * 0.8f, cx + fw, baseY - ch - fh * 0.3f, cx, baseY - ch - hgt * 0.008f)
+        close()
+    }
+    drawPath(flame, Brush.verticalGradient(listOf(Color(0xFFFFF7D1), Color(0xFFFFC14D), Color(0xFFFF7A1A)),
+        startY = baseY - ch - fh, endY = baseY - ch))
+    drawCircle(Color(0xCC6EC6FF), fw * 0.35f, Offset(cx, baseY - ch - hgt * 0.012f))
 }

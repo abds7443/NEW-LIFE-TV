@@ -190,6 +190,8 @@ class PlayerActivity : ComponentActivity() {
     private val tried = mutableSetOf<String>()
     private var forceHls = false
     private var uaSearched = false
+    /** Next alternate link to try (other server address / file type). */
+    private var altIndex = 0
     private var ready = false
     private var req: PlayRequest? = null
     private var entry: MediaEntry? = null
@@ -369,7 +371,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun newSession() {
-        retries = 0; forceHls = false; uaSearched = false; tried.clear()
+        retries = 0; forceHls = false; uaSearched = false; tried.clear(); altIndex = 0
         errorDialog?.dismiss(); errorDialog = null
     }
 
@@ -544,6 +546,15 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
         }
+        // other addresses / file types for the same item (real streaming server, .mkv, .ts…)
+        val alts = r.alternates
+        if (altIndex < alts.size) {
+            val next = alts[altIndex++]
+            Toast.makeText(this, L.t("جارٍ تجربة رابط بديل ", "Trying another link ") + "($altIndex/${alts.size})…", Toast.LENGTH_SHORT).show()
+            tried.clear(); forceHls = false
+            startPlayback(r.copy(url = next), null)
+            return
+        }
         val e = entry
         val provider = prov
         // The server may refuse unknown players: look for a User-Agent it accepts (what makes MX/VLC work).
@@ -617,6 +628,10 @@ class PlayerActivity : ComponentActivity() {
     private fun showErrorDialog(msg: String, manual: Boolean) {
         val r = req ?: return
         errorDialog?.dismiss()
+        if (!manual) com.newlife.tv.data.ErrorLog.log(
+            "player", msg, (r.title.ifBlank { entry?.title ?: "" }) + "\n" + (engine?.name ?: "") + "\n" + r.url,
+            prov?.profile?.displayName() ?: "",
+        )
         val base = buildString {
             append(msg).append("\n\n")
             append(L.t("المشغل: ", "Engine: ")).append(engine?.name ?: "-").append("\n")
@@ -1184,7 +1199,7 @@ class PlayerActivity : ComponentActivity() {
 
         override fun play(r: PlayRequest) {
             val ua = r.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }
-            val http = OkHttpDataSource.Factory(Http.client).setUserAgent(ua).setDefaultRequestProperties(r.headers)
+            val http = OkHttpDataSource.Factory(Http.streamClient).setUserAgent(ua).setDefaultRequestProperties(r.headers)
             val dataSource = DefaultDataSource.Factory(this@PlayerActivity, http)
             val extractors = DefaultExtractorsFactory().setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS

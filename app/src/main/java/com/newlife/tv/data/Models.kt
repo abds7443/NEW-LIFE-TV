@@ -59,6 +59,8 @@ data class MediaEntry(
     val referer: String = "",
     val drmScheme: String = "",
     val drmLicense: String = "",
+    /** Other links for the same item, tried one after another when [url] does not play. */
+    val alternates: List<String> = emptyList(),
 )
 
 data class Season(

@@ -66,6 +66,7 @@ sealed interface Screen {
     data class SeriesDetail(val entry: MediaEntry) : Screen
     data object Settings : Screen
     data class Relax(val sleep: Boolean) : Screen
+    data object Doctor : Screen
 }
 
 /** A pending action waiting for the parental PIN (or the admin PIN when [admin]). */
@@ -151,6 +152,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 error = (e.message ?: e.javaClass.simpleName)
+                com.newlife.tv.data.ErrorLog.log("connect", error ?: "", e.javaClass.simpleName, profile.displayName())
             } finally {
                 connecting = false
             }
@@ -803,6 +805,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 throw ex
             } catch (ex: Exception) {
                 toast = L.t("تعذر التشغيل: ", "Cannot play: ") + ex.message
+                com.newlife.tv.data.ErrorLog.log("play", ex.message ?: ex.javaClass.simpleName, e.title, activeProfile?.displayName() ?: "")
             }
         }
     }

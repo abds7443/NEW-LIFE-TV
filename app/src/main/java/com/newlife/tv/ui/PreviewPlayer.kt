@@ -56,7 +56,7 @@ fun PreviewPlayer(req: PlayRequest, title: String, modifier: Modifier = Modifier
     var failed by remember(req.url) { mutableStateOf(false) }
     val player = remember(req.url) {
         val ua = req.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }
-        val http = OkHttpDataSource.Factory(Http.client).setUserAgent(ua).setDefaultRequestProperties(req.headers)
+        val http = OkHttpDataSource.Factory(Http.streamClient).setUserAgent(ua).setDefaultRequestProperties(req.headers)
         ExoPlayer.Builder(ctx)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(ctx, http)))
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(2500, 10_000, 1000, 2000).build())
