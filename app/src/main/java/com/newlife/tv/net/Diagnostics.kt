@@ -170,10 +170,13 @@ object StreamProbe {
     }
 
     /** Tries well-known player User-Agents and returns the first one the server accepts. */
-    suspend fun findWorkingUa(r: PlayRequest): String? = withContext(Dispatchers.IO) {
+    suspend fun findWorkingUa(r: PlayRequest, gapMs: Long = 0L): String? = withContext(Dispatchers.IO) {
         if (!r.url.startsWith("http")) return@withContext null
+        var first = true
         for (ua in DeviceIdentity.playerUaCandidates()) {
             if (ua == r.userAgent) continue
+            if (!first && gapMs > 0) kotlinx.coroutines.delay(gapMs)
+            first = false
             val ok = runCatching {
                 client.newCall(Http.request(r.url, r.headers + ("User-Agent" to ua))).execute().use { resp ->
                     resp.isSuccessful && (resp.body?.byteStream()?.read() ?: -1) >= 0

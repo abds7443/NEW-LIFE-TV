@@ -160,7 +160,8 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
      */
     private fun vodLinks(path: String, id: String, ext: String): List<String> {
         val exts = (listOf(ext.ifBlank { "mp4" }) + listOf("mp4", "mkv", "ts", "m3u8")).distinct()
-        val bases = listOfNotNull(streamBase, base).distinct()
+        // the address the user typed first (what other apps use), then the server's own streaming address
+        val bases = listOfNotNull(base, streamBase).distinct()
         val out = ArrayList<String>()
         exts.take(1).forEach { e -> bases.forEach { b -> out += "$b/$path/$user/$pass/$id.$e" } }
         exts.drop(1).forEach { e -> out += "${bases.first()}/$path/$user/$pass/$id.$e" }

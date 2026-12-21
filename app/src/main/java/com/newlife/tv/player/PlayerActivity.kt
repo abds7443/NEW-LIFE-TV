@@ -384,6 +384,8 @@ class PlayerActivity : ComponentActivity() {
             mode == ENGINE_VLC -> ENGINE_VLC
             mode == ENGINE_EXO -> ENGINE_EXO
             needsVlc(r.url) || needsVlc(r.title) -> ENGINE_VLC
+            // movies / episodes: VLC opens every file type and audio codec (MKV, HEVC, AC3, DTS…) like other IPTV apps
+            !r.isLive && r.url.startsWith("http") -> ENGINE_VLC
             else -> ENGINE_EXO
         }
     }
@@ -545,7 +547,7 @@ class PlayerActivity : ComponentActivity() {
             val other = if (engineKind == ENGINE_EXO) ENGINE_VLC else ENGINE_EXO
             if (other !in tried) {
                 Toast.makeText(this, L.t("جارٍ التشغيل بمشغل ", "Trying ") + (if (other == ENGINE_VLC) "VLC" else "ExoPlayer") + "…", Toast.LENGTH_SHORT).show()
-                startPlayback(r, other)
+                retryLater { startPlayback(r, other) }
                 return
             }
         }
@@ -555,7 +557,7 @@ class PlayerActivity : ComponentActivity() {
             val next = alts[altIndex++]
             Toast.makeText(this, L.t("جارٍ تجربة رابط بديل ", "Trying another link ") + "($altIndex/${alts.size})…", Toast.LENGTH_SHORT).show()
             tried.clear(); forceHls = false
-            startPlayback(r.copy(url = next), null)
+            retryLater { startPlayback(r.copy(url = next), null) }
             return
         }
         val e = entry
@@ -565,14 +567,27 @@ class PlayerActivity : ComponentActivity() {
             uaSearched = true
             info.text = L.t("جارٍ تجربة إعدادات اتصال أخرى…", "Trying other connection settings…")
             spinner.visibility = View.VISIBLE
+            engine?.release(); engine = null
             lifecycleScope.launch {
-                val ua = StreamProbe.findWorkingUa(r)
+                if (!isLive) delay(3000)
+                val ua = StreamProbe.findWorkingUa(r, gapMs = if (isLive) 0L else 2500L)
                 if (ua == null) { spinner.visibility = View.GONE; continueAfterUa(msg, containerIssue); return@launch }
                 applyUserAgent(ua)
             }
             return
         }
         continueAfterUa(msg, containerIssue)
+    }
+
+    /**
+     * Movies: waits a little before the next try, so the server has closed the previous
+     * connection (subscriptions with 1 connection refuse a second one for a few seconds).
+     */
+    private fun retryLater(block: () -> Unit) {
+        engine?.release(); engine = null
+        if (isLive) { block(); return }
+        spinner.visibility = View.VISIBLE
+        lifecycleScope.launch { delay(3000); if (!isFinishing && !isDestroyed) block() }
     }
 
     private fun continueAfterUa(msg: String, containerIssue: Boolean) {
