@@ -186,6 +186,17 @@ fun DoctorScreen(vm: MainViewModel) {
     var busy by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf<List<String>>(emptyList()) }
     fun runCheck() { scope.launch { busy = true; checks = Doctor.checkup(ctx); busy = false } }
+    var movieLines by remember { mutableStateOf<List<com.newlife.tv.net.MovieTest.Line>>(emptyList()) }
+    var movieBusy by remember { mutableStateOf(false) }
+    fun runMovieTest() {
+        if (movieBusy) return
+        movieBusy = true; movieLines = emptyList()
+        scope.launch {
+            val add: (Boolean, String) -> Unit = { ok, t -> movieLines = movieLines + com.newlife.tv.net.MovieTest.Line(ok, t) }
+            try { movieTest(ctx, add) } catch (e: Exception) { add(false, "✖ " + (e.message ?: e.javaClass.simpleName)) }
+            movieBusy = false
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(Unit) { runCheck() }
 
     Column(Modifier.fillMaxSize().background(Palette.Bg).padding(16.dp)) {
@@ -210,9 +221,18 @@ fun DoctorScreen(vm: MainViewModel) {
                 runCatching { ctx.startActivity(Intent.createChooser(send, "Doctor report")) }
             }
             NButton(L.t("🗑 مسح السجل", "🗑 Clear log"), danger = true) { ErrorLog.clear(); done = emptyList() }
+            NButton(if (movieBusy) L.t("⏳ جارٍ فحص الأفلام…", "⏳ Testing movies…") else L.t("🎬 فحص الأفلام", "🎬 Movie test"), primary = true) { runMovieTest() }
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             item {
+                if (movieLines.isNotEmpty() || movieBusy) {
+                    Text(L.t("🎬 فحص الأفلام (صوّر هذه الشاشة)", "🎬 Movie test (take a photo of this)"), fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+                    movieLines.forEach { l ->
+                        Text(l.text, fontSize = 13.sp, color = if (l.ok) Palette.Accent else Color0)
+                    }
+                    if (movieBusy) CircularProgressIndicator(Modifier.padding(6.dp))
+                }
                 Text(L.t("حالة الجهاز والاتصال", "Device & connection"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                 if (busy) CircularProgressIndicator(Modifier.padding(6.dp))
                 checks.forEach { (t, ok) -> Text((if (ok) "✅  " else "⚠  ") + t, color = if (ok) Color0 else Palette.Gold, fontSize = 14.sp) }
@@ -256,4 +276,50 @@ private fun ErrorCard(vm: MainViewModel, e: LogEntry) {
             fixed?.let { Text("✓ $it", color = Palette.Accent, fontSize = 12.sp) }
         }
     }
+}
+
+
+/** Asks the server for one movie with every link / identity the app can use, and one live channel to compare. */
+private suspend fun movieTest(ctx: android.content.Context, add: (Boolean, String) -> Unit) {
+    val ver = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+    add(true, "NEW LIFE TV $ver")
+    val p = com.newlife.tv.net.Session.provider
+    if (p == null) { add(false, L.t("✖ لا يوجد سيرفر متصل — اعمل Log in أولاً", "✖ No server connected — Log in first")); return }
+    add(true, L.t("السيرفر: ", "Server: ") + p.profile.displayName() + " (" + p.profile.type + ")")
+    // one movie
+    val cats = p.categories(com.newlife.tv.data.ContentKind.VOD)
+    add(true, L.t("مجموعات الأفلام: ", "Movie groups: ") + cats.size)
+    var movie: com.newlife.tv.data.MediaEntry? = null
+    for (c in cats.filter { it.id != com.newlife.tv.net.IptvProvider.ALL }.take(4)) {
+        movie = runCatching { p.entries(com.newlife.tv.data.ContentKind.VOD, c.id).firstOrNull() }.getOrNull()
+        if (movie != null) break
+    }
+    if (movie == null) { add(false, L.t("✖ لم أجد أي فيلم في المجموعات", "✖ No movie found in the groups")); return }
+    add(true, L.t("الفيلم: ", "Movie: ") + movie.title + "  [id ${movie.id}, ${movie.extension}]")
+    val req = p.resolve(movie)
+    val links = (listOf(req.url) + com.newlife.tv.net.Alternates.get(req.url)).distinct().take(6)
+    add(true, "UA: " + com.newlife.tv.net.MovieTest.shortUa(req.userAgent) + "  —  " + req.userAgent.take(60))
+    links.forEachIndexed { i, u ->
+        val l = com.newlife.tv.net.MovieTest.probe(u, req.userAgent)
+        add(l.ok, "${i + 1}) " + ErrorLog.hideSecrets(u).substringAfter("://").take(70))
+        add(l.ok, "    " + l.text)
+        kotlinx.coroutines.delay(2500)
+    }
+    // same first link with other player identities
+    for (ua in com.newlife.tv.data.DeviceIdentity.playerUaCandidates().filter { it != req.userAgent }.take(4)) {
+        val l = com.newlife.tv.net.MovieTest.probe(req.url, ua)
+        add(l.ok, "UA ${com.newlife.tv.net.MovieTest.shortUa(ua)}: " + l.text)
+        kotlinx.coroutines.delay(2500)
+    }
+    // one live channel to compare
+    runCatching {
+        val lc = p.categories(com.newlife.tv.data.ContentKind.LIVE).firstOrNull { it.id != com.newlife.tv.net.IptvProvider.ALL }
+        val ch = lc?.let { p.entries(com.newlife.tv.data.ContentKind.LIVE, it.id).firstOrNull() }
+        if (ch != null) {
+            val r = p.resolve(ch)
+            val l = com.newlife.tv.net.MovieTest.probe(r.url, r.userAgent)
+            add(l.ok, L.t("قناة مباشرة للمقارنة: ", "Live channel to compare: ") + l.text)
+        }
+    }
+    add(true, L.t("انتهى الفحص ✓", "Test finished ✓"))
 }

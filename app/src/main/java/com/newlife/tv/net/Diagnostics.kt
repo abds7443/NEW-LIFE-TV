@@ -208,3 +208,75 @@ object StreamProbe {
         Http.client.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
     }
 }
+
+/**
+ * "Movie test" of the Doctor: plays nothing, only asks the server for one movie (and one live
+ * channel to compare) with each link and each player identity, and shows the exact answer
+ * (HTTP code, type, where it was redirected, how much data arrived). One photo of it is enough
+ * to see why movies do not start.
+ */
+object MovieTest {
+    data class Line(val ok: Boolean, val text: String)
+
+    private fun hex(b: ByteArray, n: Int) = b.take(n).joinToString("") { "%02X".format(it) }
+
+    private fun kindOf(b: ByteArray, n: Int): String {
+        if (n < 4) return "-"
+        return when {
+            n >= 8 && b[4] == 'f'.code.toByte() && b[5] == 't'.code.toByte() && b[6] == 'y'.code.toByte() -> "MP4"
+            b[0] == 0x1A.toByte() && b[1] == 0x45.toByte() -> "MKV"
+            b[0] == 0x47.toByte() -> "TS"
+            b[0] == '#'.code.toByte() -> "M3U8"
+            b[0] == '<'.code.toByte() || b[0] == '{'.code.toByte() -> "HTML/JSON!"
+            b[0] == 'R'.code.toByte() && b[1] == 'I'.code.toByte() -> "AVI"
+            else -> "? " + hex(b, 4)
+        }
+    }
+
+    /** One request: answer code, type, final host, data received in up to 5 seconds. */
+    suspend fun probe(url: String, ua: String): Line = withContext(Dispatchers.IO) {
+        val client = Http.streamClient.newBuilder()
+            .callTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val t0 = System.currentTimeMillis()
+        runCatching {
+            val req = okhttp3.Request.Builder().url(url).header("User-Agent", ua).header("Accept", "*/*").build()
+            client.newCall(req).execute().use { r ->
+                var redirects = 0
+                var pr = r.priorResponse
+                while (pr != null) { redirects++; pr = pr.priorResponse }
+                val host = r.request.url.let { "${it.host}:${it.port}" }
+                val type = r.header("Content-Type").orEmpty().take(30)
+                val len = r.header("Content-Length")?.toLongOrNull()?.let { " ${it / 1048576}MB" }.orEmpty()
+                val buf = ByteArray(65536)
+                var total = 0L
+                var head = ByteArray(0)
+                val src = r.body?.byteStream()
+                if (src != null && r.isSuccessful) {
+                    val until = System.currentTimeMillis() + 5000
+                    while (System.currentTimeMillis() < until && total < 4_000_000) {
+                        val n = src.read(buf); if (n <= 0) break
+                        if (head.isEmpty()) head = buf.copyOf(minOf(n, 16))
+                        total += n
+                    }
+                }
+                val ms = System.currentTimeMillis() - t0
+                val kb = total / 1024
+                val good = r.isSuccessful && total > 50_000
+                Line(good, "HTTP ${r.code}  $type$len  →$host" + (if (redirects > 0) " ($redirects redirect)" else "") +
+                    "  ${kb}KB/${ms}ms  ${kindOf(head, head.size)}")
+            }
+        }.getOrElse { Line(false, "✖ " + (it.javaClass.simpleName + ": " + (it.message ?: "")).take(120)) }
+    }
+
+    fun shortUa(ua: String) = when {
+        ua.startsWith("VLC") -> "VLC"
+        ua.startsWith("Lavf") -> "Lavf"
+        ua.startsWith("Mozilla") -> "Browser"
+        ua.startsWith("okhttp") -> "okhttp"
+        ua.contains("MAG", true) -> "MAG"
+        ua.contains("Smarters", true) -> "Smarters"
+        else -> ua.take(14)
+    }
+}
