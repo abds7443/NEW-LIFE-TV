@@ -175,18 +175,18 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
                 "$base/live/$user/$pass/${entry.id}.${if (ext == "ts") "m3u8" else "ts"}",
                 streamBase?.let { "$it/live/$user/$pass/${entry.id}.$ext" },
             )
-            return PlayRequest(url, userAgent = playerUa, title = entry.title, isLive = true).also { Alternates.put(url, alt) }
+            return PlayRequest(url, userAgent = playerUa, title = entry.title, isLive = true, alternates = alt)
         }
         val links = vodLinks(if (entry.kind == ContentKind.VOD) "movie" else "series", entry.id, entry.extension)
-        return PlayRequest(links.first(), userAgent = playerUa, title = entry.title).also { Alternates.put(links.first(), links.drop(1)) }
+        return PlayRequest(links.first(), userAgent = playerUa, title = entry.title, alternates = links.drop(1))
     }
 
     override suspend fun resolveEpisode(series: MediaEntry, season: Season, episode: Episode): PlayRequest {
         val links = vodLinks("series", episode.id, episode.extension)
         return PlayRequest(
-            links.first(), userAgent = playerUa,
+            links.first(), userAgent = playerUa, alternates = links.drop(1),
             title = "${series.title} - S${season.number}E${episode.number} ${episode.title}",
-        ).also { Alternates.put(links.first(), links.drop(1)) }
+        )
     }
 
     override suspend fun epg(entry: MediaEntry): List<EpgProgram> = withContext(Dispatchers.IO) {
@@ -216,17 +216,4 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
 
     private fun b64(s: String): String =
         runCatching { String(Base64.decode(s, Base64.DEFAULT), Charsets.UTF_8) }.getOrDefault(s).ifBlank { s }
-}
-
-/**
- * Other links for the same item (real streaming server, other file types), looked up by the
- * first link. The player tries them one after another when the first one does not play.
- */
-object Alternates {
-    private val map = object : LinkedHashMap<String, List<String>>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?) = size > 200
-    }
-
-    @Synchronized fun put(url: String, alts: List<String>) { if (alts.isNotEmpty()) map[url] = alts }
-    @Synchronized fun get(url: String): List<String> = map[url].orEmpty()
 }
