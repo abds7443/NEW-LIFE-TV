@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -183,6 +185,8 @@ fun Field(
     placeholder: String = "",
     onChange: (String) -> Unit,
 ) {
+    // password boxes have an eye button to show / hide what was typed
+    var shown by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -190,7 +194,19 @@ fun Field(
         placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder, color = Palette.Text2) }) else null,
         singleLine = singleLine,
         isError = isError,
-        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        visualTransformation = if (password && !shown) PasswordVisualTransformation() else VisualTransformation.None,
+        trailingIcon = if (password) ({
+            androidx.compose.material3.IconButton(
+                onClick = { shown = !shown },
+                modifier = Modifier.focusRing(RoundedCornerShape(50)),
+            ) {
+                Icon(
+                    if (shown) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = if (shown) com.newlife.tv.data.L.t("إخفاء كلمة المرور", "Hide password") else com.newlife.tv.data.L.t("إظهار كلمة المرور", "Show password"),
+                    tint = if (shown) Palette.Accent else Palette.Text2,
+                )
+            }
+        }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         modifier = modifier.focusRing(RoundedCornerShape(6.dp)),
     )
