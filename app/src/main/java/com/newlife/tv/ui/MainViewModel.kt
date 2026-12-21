@@ -794,7 +794,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun play(context: Context, e: MediaEntry, list: List<MediaEntry> = listOf(e)) {
-        val p = provider ?: return
+        val p = provider
+        if (p == null) {
+            // lists can still be on screen (saved copy) while the server is not connected: connect, then play
+            val pidNow = activeProfile?.id
+            com.newlife.tv.data.ErrorLog.log("play", L.t("السيرفر غير متصل عند التشغيل", "Server not connected when playing"), e.title)
+            if (pidNow == null) { toast = L.t("اتصل بسيرفر أولاً (Log in)", "Connect to a server first (Log in)"); return }
+            toast = L.t("جارٍ الاتصال بالسيرفر…", "Connecting to the server…")
+            viewModelScope.launch {
+                runCatching { ProviderPool.get(ctx, pidNow) }
+                    .onSuccess { Session.provider = it; play(context, e, list) }
+                    .onFailure { toast = L.t("تعذر الاتصال: ", "Cannot connect: ") + it.message }
+            }
+            return
+        }
         val key = needsPin(e)
         if (key != null) { withUnlock(key, L.t("هذه القناة مقفلة", "This item is locked")) { play(context, e, list) }; return }
         if (e.kind != ContentKind.LIVE) toast = L.t("جارٍ فتح: ", "Opening: ") + e.title

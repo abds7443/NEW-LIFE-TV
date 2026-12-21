@@ -452,6 +452,24 @@ class PlayerActivity : ComponentActivity() {
         resumeIfSaved()
         rememberChannel()
         prefetchNeighbours()
+        watchProgress()
+    }
+
+    /**
+     * Movies: some players say "playing" before any picture arrives. If the time does not move
+     * for 20 seconds, it is treated as a failure so the next link / player is tried.
+     */
+    private fun watchProgress() {
+        if (isLive) return
+        val eng = engine ?: return
+        lifecycleScope.launch {
+            val start = eng.position()
+            delay(20_000)
+            if (engine === eng && !isFinishing && eng.isPlaying() && eng.position() <= start + 500) {
+                ready = false
+                onEngineError(L.t("الفيلم لا يتقدم (لا تصل بيانات)", "The movie does not move (no data)") + " (${eng.name})", false)
+            }
+        }
     }
 
     /** Server and original entry of [e] (entries of the "all servers" mode carry their server in the id). */
@@ -541,6 +559,7 @@ class PlayerActivity : ComponentActivity() {
         com.newlife.tv.data.ErrorLog.log("player", L.t("محاولة ", "Try ") + "$attempt: " + msg.lines().first(),
             msg + "\n" + r.url, prov?.profile?.displayName() ?: "")
         info.text = L.t("محاولة ", "Try ") + "$attempt — " + msg.lines().first()
+        Toast.makeText(this, L.t("محاولة ", "Try ") + "$attempt: " + msg.lines().first(), Toast.LENGTH_SHORT).show()
         spinner.visibility = View.GONE
         if (engineKind == ENGINE_EXO && containerIssue && isLive && !forceHls && !r.url.contains("m3u8", true) && r.url.startsWith("http")) {
             forceHls = true
