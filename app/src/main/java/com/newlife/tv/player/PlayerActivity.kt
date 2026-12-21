@@ -227,6 +227,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ProfileStore.init(this)
+        com.newlife.tv.data.ErrorLog.log("player", L.t("فُتحت شاشة التشغيل", "Player screen opened"))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         resizeIdx = ProfileStore.settings.value.resizeMode.coerceIn(0, 3)
         zoom = ProfileStore.settings.value.videoScale.takeIf { it in 0.5f..3f } ?: 1f
@@ -236,6 +237,8 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        com.newlife.tv.data.ErrorLog.log("player", L.t("شاشة التشغيل استقبلت طلباً جديداً", "Player screen got a new request") +
+            if (inPip()) " (PiP)" else "")
         setIntent(intent)
         handleIntent(intent)
     }

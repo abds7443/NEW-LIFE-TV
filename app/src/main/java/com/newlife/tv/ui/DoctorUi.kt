@@ -223,6 +223,14 @@ fun DoctorScreen(vm: MainViewModel) {
             }
             NButton(L.t("🗑 مسح السجل", "🗑 Clear log"), danger = true) { ErrorLog.clear(); done = emptyList() }
             NButton(if (movieBusy) L.t("⏳ جارٍ فحص الأفلام…", "⏳ Testing movies…") else L.t("🎬 فحص الأفلام", "🎬 Movie test"), primary = true) { runMovieTest() }
+            val tr = testedReq
+            if (!movieBusy && tr != null) {
+                NButton(L.t("▶ افتح الفيلم في شاشة التشغيل", "▶ Open movie in player"), danger = true) {
+                    vm.toast = L.t("جارٍ فتح شاشة التشغيل…", "Opening the player…")
+                    com.newlife.tv.data.ErrorLog.log("play", "Doctor → player: " + tr.second.title)
+                    com.newlife.tv.player.PlayerActivity.start(ctx, tr.first, tr.second, -1, vm.activeProfile?.id)
+                }
+            }
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             item {
@@ -233,12 +241,6 @@ fun DoctorScreen(vm: MainViewModel) {
                         Text(l.text, fontSize = 13.sp, color = if (l.ok) Palette.Accent else Color0)
                     }
                     if (movieBusy) CircularProgressIndicator(Modifier.padding(6.dp))
-                    val tr = testedReq
-                    if (!movieBusy && tr != null) {
-                        NButton(L.t("▶ افتح هذا الفيلم في شاشة التشغيل", "▶ Open this movie in the player"), primary = true) {
-                            com.newlife.tv.player.PlayerActivity.start(ctx, tr.first, tr.second, -1, vm.activeProfile?.id)
-                        }
-                    }
                 }
                 Text(L.t("حالة الجهاز والاتصال", "Device & connection"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                 if (busy) CircularProgressIndicator(Modifier.padding(6.dp))
