@@ -40,7 +40,19 @@ object LinkParser {
      * stream links become a playlist; Xtream / portal / playlist links become subscriptions.
      */
     fun analyze(text: String, defaultMac: String = ""): Analysis {
-        val clean = text.removePrefix("\uFEFF")
+        val clean0 = text.removePrefix("\uFEFF")
+        // provider message written as  host / username=… / password=…  on separate lines
+        val userM = Regex("(?im)^\\s*(?:username|user|اسم المستخدم)\\s*[=:]\\s*(\\S+)").find(clean0)
+        val passM = Regex("(?im)^\\s*(?:password|pass|كلمة المرور)\\s*[=:]\\s*(\\S+)").find(clean0)
+        val clean = if (userM != null && passM != null) {
+            val host = urlRe.findAll(clean0).map { it.value }.firstOrNull { !it.contains("username=", true) }
+            if (host != null) {
+                val joined = host.trimEnd('/') + " " + userM.groupValues[1] + " " + passM.groupValues[1]
+                clean0.lines().filterNot { l ->
+                    l.trim() == host || l.trim().equals(userM.value.trim(), true) || l.trim().equals(passM.value.trim(), true)
+                }.joinToString("\n") + "\n" + joined
+            } else clean0
+        } else clean0
         if (clean.contains("#EXTINF", ignoreCase = true)) {
             val n = Regex("(?i)#EXTINF").findAll(clean).count()
             return Analysis(emptyList(), clean, n, 0)

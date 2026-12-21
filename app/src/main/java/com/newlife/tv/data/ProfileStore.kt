@@ -55,7 +55,8 @@ object ProfileStore {
     }
 
     // ---------------- profiles ----------------
-    fun saveProfile(p: Profile) {
+    fun saveProfile(p0: Profile) {
+        val p = cleanLogin(p0)
         val list = profiles.value.toMutableList()
         val i = list.indexOfFirst { it.id == p.id }
         if (i >= 0) list[i] = p else list.add(p)
@@ -76,6 +77,25 @@ object ProfileStore {
 
     fun touch(id: String) {
         profiles.value.firstOrNull { it.id == id }?.let { saveProfile(it.copy(lastUsed = System.currentTimeMillis())) }
+    }
+
+    /**
+     * Fixes logins copied from provider messages: "username=abc" → "abc", spaces removed,
+     * and for Xtream the server keeps only http(s)://host:port.
+     */
+    fun cleanLogin(p: Profile): Profile {
+        fun strip(v: String, key: String) = v.trim().replace(Regex("(?i)^\\s*$key\\s*[=:]\\s*"), "").trim()
+        var url = p.portalUrl.trim()
+        if (p.type == ProfileType.XTREAM && url.isNotEmpty()) {
+            if (!url.contains("://")) url = "http://$url"
+            val scheme = url.substringBefore("://")
+            url = scheme + "://" + url.substringAfter("://").substringBefore('/').substringBefore('?')
+        }
+        return p.copy(
+            portalUrl = url,
+            username = strip(strip(p.username, "username"), "user"),
+            password = strip(strip(p.password, "password"), "pass"),
+        )
     }
 
     fun profile(id: String): Profile? =
