@@ -384,8 +384,6 @@ class PlayerActivity : ComponentActivity() {
             mode == ENGINE_VLC -> ENGINE_VLC
             mode == ENGINE_EXO -> ENGINE_EXO
             needsVlc(r.url) || needsVlc(r.title) -> ENGINE_VLC
-            // movies / episodes: VLC opens every file type and audio codec (MKV, HEVC, AC3, DTS…) like other IPTV apps
-            !r.isLive && r.url.startsWith("http") -> ENGINE_VLC
             else -> ENGINE_EXO
         }
     }
@@ -422,6 +420,7 @@ class PlayerActivity : ComponentActivity() {
         engineButton?.text = if (engineKind == ENGINE_VLC) "ExoPlayer" else "VLC"
         spinner.visibility = View.VISIBLE
         qualityLabel = ""
+        com.newlife.tv.data.ErrorLog.step("${e.name} ${if (r.isLive) "live" else "vod"}: ${r.title} | ${r.url}")
         try {
             e.play(r)
             e.setResize(resizeIdx)
@@ -666,6 +665,8 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             val probe = StreamProbe.probe(r)
             if (dlg.isShowing) dlg.setMessage(base + probe)
+            com.newlife.tv.data.ErrorLog.log("player", L.t("فحص الرابط", "Link check") + ": " + probe.lines().firstOrNull().orEmpty(),
+                probe + "\n" + r.url, prov?.profile?.displayName() ?: "")
         }
     }
 
@@ -1343,7 +1344,6 @@ class PlayerActivity : ComponentActivity() {
         override val name = "VLC"
         private val layout = VLCVideoLayout(this@PlayerActivity)
         private val libVlc = LibVLC(this@PlayerActivity, arrayListOf(
-            "--http-reconnect",
             "--network-caching=$vlcCache",
             "--live-caching=$vlcCache",
             "--avcodec-skiploopfilter=1",
@@ -1385,6 +1385,7 @@ class PlayerActivity : ComponentActivity() {
             } else Media(libVlc, uri)
             media.setHWDecoderEnabled(true, false)
             media.addOption(":network-caching=$vlcCache")
+            if (r.isLive) media.addOption(":http-reconnect")
             media.addOption(":http-user-agent=" + r.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA })
             r.headers["Referer"]?.let { media.addOption(":http-referrer=$it") }
             mp.setMedia(media)
@@ -1394,11 +1395,17 @@ class PlayerActivity : ComponentActivity() {
 
         override fun release() {
             runCatching { mp.setEventListener(null) }
-            runCatching { mp.stop() }
             runCatching { if (attached) mp.detachViews() }
-            runCatching { mp.release() }
-            runCatching { libVlc.release() }
-            runCatching { pfd?.close() }
+            attached = false
+            // stop() can wait a long time on a server that does not answer: never on the main thread
+            // (that froze the app until Android closed it)
+            val p = mp; val lib = libVlc; val fd = pfd
+            Thread({
+                runCatching { p.stop() }
+                runCatching { p.release() }
+                runCatching { lib.release() }
+                runCatching { fd?.close() }
+            }, "vlc-release").start()
         }
 
         override fun seekTo(ms: Long) { if (mp.isSeekable) mp.setTime(ms.coerceAtLeast(0)) }
