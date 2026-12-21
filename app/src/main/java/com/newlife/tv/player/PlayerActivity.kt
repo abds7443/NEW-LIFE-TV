@@ -381,6 +381,9 @@ class PlayerActivity : ComponentActivity() {
     private fun preferredEngine(r: PlayRequest): String {
         val mode = ProfileStore.settings.value.playerEngine
         return when {
+            // movies / episodes over http: ExoPlayer is proven to play them on this kind of box
+            // (Doctor movie test), VLC stays as the fallback
+            !r.isLive && r.url.startsWith("http") && !needsVlc(r.url) -> ENGINE_EXO
             mode == ENGINE_VLC -> ENGINE_VLC
             mode == ENGINE_EXO -> ENGINE_EXO
             needsVlc(r.url) || needsVlc(r.title) -> ENGINE_VLC
@@ -1271,7 +1274,8 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             val minBuf = bufferMs
-            val load = DefaultLoadControl.Builder()
+            // movies: ExoPlayer's own buffering (the setup that plays in the Doctor movie test)
+            val load = if (!r.isLive) DefaultLoadControl() else DefaultLoadControl.Builder()
                 .setBufferDurationsMs(minBuf, maxOf(minBuf * 2, 50_000), 1500, minOf(3000, minBuf))
                 .build()
             val renderers = DefaultRenderersFactory(this@PlayerActivity)
