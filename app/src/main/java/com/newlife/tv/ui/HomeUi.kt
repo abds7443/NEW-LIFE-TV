@@ -176,7 +176,9 @@ fun HomeScreen(vm: MainViewModel) {
             Spacer(Modifier.height(10.dp))
             val railCtx = LocalContext.current
             RailItem(Icons.Filled.GridView, L.t("شاشات متعددة", "Multi-view"), false) { vm.openMultiView(railCtx) }
-            if (!vm.isAllServers && ProfileStore.profiles.value.size > 1)
+            if (vm.isAllServers)
+                RailItem(Icons.Filled.Public, L.t("⏹ سيرفر واحد", "⏹ One server"), true) { vm.stopAllServers() }
+            else if (ProfileStore.profiles.value.size > 1)
                 RailItem(Icons.Filled.Public, L.t("كل السيرفرات", "All servers"), false) { vm.connectAllServers() }
             RailItem(Icons.Filled.Spa, L.t("استرخاء", "Relax"), false) { vm.push(Screen.Relax(sleep = false)) }
             RailItem(Icons.Filled.Bedtime, L.t("النوم العميق", "Deep sleep"), false) { vm.push(Screen.Relax(sleep = true)) }
@@ -257,17 +259,24 @@ private fun RailItem(icon: ImageVector, label: String, selected: Boolean, onClic
 private fun CategoryColumn(vm: MainViewModel, kind: ContentKind) {
     val cats = vm.visibleCategories(kind)
     val sel = vm.selectedCat[kind]
-    LazyColumn(Modifier.width(230.dp).fillMaxHeight().background(Palette.Surface.copy(alpha = 0.5f)).padding(6.dp)) {
-        items(cats) { c ->
+    val navKey = "cats|$kind|" + (vm.activeProfile?.id ?: "")
+    val state = rememberSavedList(vm, navKey)
+    val nav = rememberListNav(vm, navKey, cats.size).also { it.list = state }
+    Column(Modifier.width(230.dp).fillMaxHeight().background(Palette.Surface.copy(alpha = 0.5f))) {
+    ListNavBar(nav, state)
+    LazyColumn(Modifier.weight(1f).padding(6.dp).then(nav.keys), state = state) {
+        itemsIndexed(cats) { i, c ->
             Text(
                 (if (vm.isCatLocked(kind, c.id)) "🔒 " else "") + c.title,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)
+                    .navItem(nav, i)
                     .tvClick(selected = c.id == sel, onLongClick = { vm.categoryMenu = kind to c }) { vm.openCategory(kind, c.id) }.padding(10.dp),
                 color = if (c.id == sel) Palette.Accent else Color.White,
                 fontWeight = if (c.id == sel) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
             )
         }
+    }
     }
 }
 
@@ -293,11 +302,17 @@ private fun CategoryPicker(vm: MainViewModel, kind: ContentKind) {
                 Column {
                     Field(L.t("بحث عن مجموعة", "Search groups"), q, Modifier.fillMaxWidth()) { q = it }
                     val shown = if (q.isBlank()) cats else cats.filter { it.title.contains(q.trim(), ignoreCase = true) }
-                    LazyColumn(Modifier.heightIn(max = 380.dp).padding(top = 6.dp)) {
-                        items(shown) { c ->
+                    // opens on the current group, with paging and Up/Down wrap-around
+                    val dKey = "catsdlg|$kind"
+                    val dState = remember { androidx.compose.foundation.lazy.LazyListState(shown.indexOfFirst { it.id == sel }.coerceAtLeast(0)) }
+                    val dNav = rememberListNav(vm, dKey, shown.size).also { it.list = dState }
+                    LaunchedEffect(Unit) { shown.indexOfFirst { it.id == sel }.takeIf { it >= 0 }?.let { vm.pendingFocus[dKey] = it } }
+                    ListNavBar(dNav, dState)
+                    LazyColumn(Modifier.heightIn(max = 380.dp).padding(top = 6.dp).then(dNav.keys), state = dState) {
+                        itemsIndexed(shown) { i, c ->
                             Text(
                                 (if (vm.isCatLocked(kind, c.id)) "🔒 " else "") + c.title,
-                                Modifier.fillMaxWidth().tvClick(selected = c.id == sel, onLongClick = { open = false; vm.categoryMenu = kind to c }) {
+                                Modifier.fillMaxWidth().navItem(dNav, i).tvClick(selected = c.id == sel, onLongClick = { open = false; vm.categoryMenu = kind to c }) {
                                     open = false; vm.openCategory(kind, c.id)
                                 }.padding(10.dp),
                                 color = if (c.id == sel) Palette.Accent else Color.White,
@@ -348,15 +363,21 @@ private fun LiveSection(vm: MainViewModel) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
             QuickSearch(q, all.size, list.size) { q = it }
             ChannelCheckBar(vm, list)
+            // each group remembers its scroll position and focused channel
+            val chKey = "ch|" + (vm.activeProfile?.id ?: "") + "|" + vm.selectedCat[ContentKind.LIVE] + if (q.isBlank()) "" else "|q"
+            val chState = rememberSavedList(vm, chKey)
+            val chNav = rememberListNav(vm, chKey, list.size).also { it.list = chState }
+            ListNavBar(chNav, chState)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (list.isEmpty() && !vm.loading) EmptyHint(L.t("لا توجد قنوات في هذه المجموعة", "No channels in this group"))
-                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp).then(chNav.keys), state = chState) {
                     itemsIndexed(list) { i, e ->
                         // touch screens never "focus" a row, so load the now-playing info for visible rows
                         if (!wide) LaunchedEffect(e.id) { vm.loadEpg(e) }
                         val nowProg = vm.epg[e.id]?.firstOrNull { it.isNow }
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                                .navItem(chNav, i)
                                 .tvClick(onLongClick = { vm.itemMenu = e }, onFocus = { vm.focus(e) }) { vm.play(ctx, e, list) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -533,18 +554,23 @@ private fun PosterSection(vm: MainViewModel, kind: ContentKind) {
             QuickSearch(q, all.size, list.size) { q = it }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (list.isEmpty() && !vm.loading) EmptyHint(L.t("لا يوجد محتوى", "Nothing here"))
-                PosterGrid(vm, list)
+                PosterGrid(vm, list, kind.name + "|" + (vm.activeProfile?.id ?: "") + "|" + vm.selectedCat[kind] + if (q.isBlank()) "" else "|q")
             }
         }
     }
 }
 
 @Composable
-private fun PosterGrid(vm: MainViewModel, list: List<MediaEntry>) {
-    LazyVerticalGrid(GridCells.Adaptive(140.dp), Modifier.fillMaxSize().padding(8.dp)) {
-        itemsIndexed(list) { _, e ->
+private fun PosterGrid(vm: MainViewModel, list: List<MediaEntry>, key: String = "grid") {
+    val gKey = "grid|$key"
+    val gState = rememberSavedGrid(vm, gKey)
+    val gNav = rememberListNav(vm, gKey, list.size).also { it.grid = gState }
+    Column(Modifier.fillMaxSize()) {
+    ListNavBar(gNav, grid = gState)
+    LazyVerticalGrid(GridCells.Adaptive(140.dp), Modifier.weight(1f).fillMaxWidth().padding(8.dp).then(gNav.keys), state = gState) {
+        itemsIndexed(list) { i, e ->
             Column(
-                Modifier.padding(5.dp).tvClick(onLongClick = { vm.itemMenu = e }) {
+                Modifier.padding(5.dp).navItem(gNav, i, wrap = false).tvClick(onLongClick = { vm.itemMenu = e }) {
                     if (e.kind == ContentKind.SERIES) vm.openSeries(e) else vm.vodDialog = e
                 }.padding(5.dp)
             ) {
@@ -560,6 +586,7 @@ private fun PosterGrid(vm: MainViewModel, list: List<MediaEntry>) {
                 Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
             }
         }
+    }
     }
 }
 

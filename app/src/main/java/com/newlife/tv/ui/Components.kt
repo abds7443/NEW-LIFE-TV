@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -187,6 +190,17 @@ fun Field(
 ) {
     // password boxes have an eye button to show / hide what was typed
     var shown by remember { mutableStateOf(false) }
+    if (password) {
+        Column(modifier) {
+            PasswordBox(label, value, Modifier.fillMaxWidth(), shown, keyboard, isError, placeholder, onChange) { shown = !shown }
+            // a clear button under the box as well (easy to reach with the TV remote)
+            TextButton(onClick = { shown = !shown }, modifier = Modifier.focusRing(RoundedCornerShape(8.dp))) {
+                Text(if (shown) "🙈  " + com.newlife.tv.data.L.t("إخفاء كلمة المرور", "Hide password")
+                    else "👁  " + com.newlife.tv.data.L.t("إظهار كلمة المرور", "Show password"), color = Palette.Accent, fontSize = 13.sp)
+            }
+        }
+        return
+    }
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -208,6 +222,56 @@ fun Field(
             }
         }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        modifier = modifier.focusRing(RoundedCornerShape(6.dp)),
+    )
+}
+
+/** Dots for every character, except the last one while [showLast] (one second after typing it). */
+private class LastCharVisible(private val showLast: Boolean) : VisualTransformation {
+    override fun filter(text: androidx.compose.ui.text.AnnotatedString): androidx.compose.ui.text.input.TransformedText {
+        val n = text.length
+        val out = if (n == 0) "" else "•".repeat(n - 1) + (if (showLast) text.text.last().toString() else "•")
+        return androidx.compose.ui.text.input.TransformedText(
+            androidx.compose.ui.text.AnnotatedString(out), androidx.compose.ui.text.input.OffsetMapping.Identity,
+        )
+    }
+
+    override fun equals(other: Any?) = other is LastCharVisible && other.showLast == showLast
+    override fun hashCode() = showLast.hashCode()
+}
+
+@Composable
+private fun PasswordBox(
+    label: String, value: String, modifier: Modifier, shown: Boolean, keyboard: KeyboardType,
+    isError: Boolean, placeholder: String, onChange: (String) -> Unit, onToggle: () -> Unit,
+) {
+    // the last typed character stays visible for one second, then becomes a dot (like Android)
+    var peek by remember { mutableStateOf(false) }
+    var lastLen by remember { mutableStateOf(value.length) }
+    androidx.compose.runtime.LaunchedEffect(value) {
+        val grew = value.length > lastLen
+        lastLen = value.length
+        if (grew) { peek = true; kotlinx.coroutines.delay(1000); peek = false } else peek = false
+    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder, color = Palette.Text2) }) else null,
+        singleLine = true,
+        isError = isError,
+        visualTransformation = if (shown) VisualTransformation.None else LastCharVisible(peek),
+        trailingIcon = {
+            androidx.compose.material3.IconButton(onClick = onToggle, modifier = Modifier.focusRing(RoundedCornerShape(50))) {
+                // the icon shows the current state: open eye = visible, crossed eye = hidden
+                Icon(
+                    if (shown) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                    contentDescription = null,
+                    tint = if (shown) Palette.Accent else Palette.Text2,
+                )
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = if (shown && keyboard == KeyboardType.Password) KeyboardType.Text else keyboard),
         modifier = modifier.focusRing(RoundedCornerShape(6.dp)),
     )
 }

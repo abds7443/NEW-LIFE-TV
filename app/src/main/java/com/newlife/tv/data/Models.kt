@@ -140,6 +140,8 @@ data class AppSettings(
     val resumePlayback: Boolean = true,
     /** Prepare the next/previous channel links in advance for faster zapping. */
     val fastZap: Boolean = true,
+    /** Picture size kept for every channel (1 = 100%); < 1 shrinks for TVs that cut the edges. */
+    val videoScale: Float = 1f,
 )
 
 /** Something being watched: used for "continue watching" (movies, episodes) and "recently watched" channels. */

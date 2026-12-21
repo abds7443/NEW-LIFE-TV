@@ -345,7 +345,9 @@ fun ProfilesScreen(vm: MainViewModel) {
             else NButton(L.t("⏹ إيقاف الفحص ${prog.first}/${prog.second}", "⏹ Stop check ${prog.first}/${prog.second}")) { vm.cancelServersCheck() }
             val dead = vm.deadServers()
             if (dead.isNotEmpty()) NButton(L.t("🗑 حذف المتوقفة (${dead.size})", "🗑 Delete dead (${dead.size})"), danger = true) { vm.confirmDeleteDead = true }
-            if (ProfileStore.profiles.collectAsState().value.size > 1)
+            if (vm.isAllServers)
+                NButton(L.t("⏹ إيقاف كل السيرفرات", "⏹ Stop all servers"), danger = true) { vm.stopAllServers() }
+            else if (ProfileStore.profiles.collectAsState().value.size > 1)
                 NButton(L.t("🌐 تشغيل كل السيرفرات معاً", "🌐 All servers together"), primary = true) { vm.connectAllServers() }
             val fileCtx = LocalContext.current
             val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(

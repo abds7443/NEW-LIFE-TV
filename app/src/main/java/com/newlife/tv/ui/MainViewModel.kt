@@ -326,6 +326,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ================================================================ quick add / export
+    // ---- list memory (where each list was, which row had the focus) ----
+    val listPos = HashMap<String, Pair<Int, Int>>()
+    val focusIndex = HashMap<String, Int>()
+    val pendingFocus = mutableStateMapOf<String, Int>()
+
     var quickAddOpen by mutableStateOf(false)
     /** "Receive from phone" window (local web page + QR code). */
     var receiveOpen by mutableStateOf(false)
@@ -676,6 +681,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val isAllServers: Boolean get() = activeProfile?.id == AllServers.ID
+
+    /** Stops "all servers" mode: every server is disconnected and you pick one server again. */
+    fun stopAllServers() {
+        ProviderPool.clearExcept(null)
+        Xmltv.clear()
+        logout()
+        toast = L.t("⏹ أُوقف تشغيل كل السيرفرات — اختر سيرفراً واحداً", "⏹ All servers stopped — pick one server")
+    }
 
     // ================================================================ local files
     /** Plays a video / audio file chosen from the device, a USB stick or a memory card. */

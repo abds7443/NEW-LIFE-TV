@@ -26,7 +26,8 @@ object LinkReceiver {
         stop()
         val ip = localIp() ?: return null
         onText = onReceived
-        token = (1..6).map { "abcdefghjkmnpqrstuvwxyz23456789"[SecureRandom().nextInt(31)] }.joinToString("")
+        // one code for the whole session: closing and reopening the window keeps the phone page working
+        if (token.isEmpty()) token = (1..6).map { "abcdefghjkmnpqrstuvwxyz23456789"[SecureRandom().nextInt(31)] }.joinToString("")
         // fixed ports first (easy to type), any free port otherwise
         val ss = listOf(8095, 8096, 8097, 0).firstNotNullOfOrNull { p ->
             runCatching { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(p)) } }.getOrNull()
@@ -78,6 +79,7 @@ object LinkReceiver {
             out.write(bytes); out.flush()
         }
         if (!okPath) { reply("404 Not Found", "text/plain", "Not found"); return }
+        if (onText == null) { reply("503 Service Unavailable", "text/plain", "closed"); return }
         when (method) {
             "GET" -> reply("200 OK", "text/html", PAGE)
             "POST" -> {
@@ -121,7 +123,7 @@ const s=document.getElementById('s');
 function send(x){ if(!x||!x.trim()){s.textContent='⚠ لا يوجد شيء للإرسال';return;}
  s.textContent='… جارٍ الإرسال';
  fetch(location.pathname,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:x})
- .then(r=>{s.textContent=r.ok?'✅ وصل إلى الجهاز — انظر إلى الشاشة':'❌ خطأ '+r.status})
+ .then(r=>{s.textContent=r.ok?'✅ وصل إلى الجهاز — انظر إلى الشاشة':(r.status==404||r.status==503?'❌ نافذة الاستقبال مغلقة أو تغيّر الرمز — افتح «استقبال من الموبايل» في الجهاز وامسح الرمز من جديد':'❌ خطأ '+r.status)})
  .catch(()=>{s.textContent='❌ تعذر الاتصال — تأكد أن الهاتف على نفس شبكة الواي فاي وأن نافذة الاستقبال مفتوحة'});}
 document.getElementById('f').onchange=e=>{const f=e.target.files[0];if(!f)return;
  const r=new FileReader();r.onload=()=>send(r.result);r.readAsText(f);};

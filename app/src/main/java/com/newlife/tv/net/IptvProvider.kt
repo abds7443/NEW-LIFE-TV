@@ -78,6 +78,9 @@ object ProviderPool {
     fun remove(id: String) { map.remove(id) }
     fun connectedCount(): Int = map.size
 
+    /** Disconnects every server except [keep] (frees memory: lists and guides). */
+    fun clearExcept(keep: String? = null) { map.keys.filter { it != keep }.forEach { map.remove(it) } }
+
     /** Connected provider of server [id], connecting it first if needed (or again when [fresh]). */
     suspend fun get(ctx: Context, id: String, fresh: Boolean = false): IptvProvider {
         if (!fresh) map[id]?.let { return it }

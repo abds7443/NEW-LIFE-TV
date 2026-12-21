@@ -84,7 +84,12 @@ object ProfileStore {
      * and for Xtream the server keeps only http(s)://host:port.
      */
     fun cleanLogin(p: Profile): Profile {
-        fun strip(v: String, key: String) = v.trim().replace(Regex("(?i)^\\s*$key\\s*[=:]\\s*"), "").trim()
+        fun strip(v: String, key: String): String {
+            val t = v.trim()
+            // "?username=abc&" or "…&password=xyz&type=…" pasted into the box: keep only the value
+            Regex("(?i)(?:^|[?&\\s])$key\\s*[=:]\\s*([^&\\s]+)").find(t)?.let { return it.groupValues[1].trim() }
+            return t.trim('?', '&', ' ')
+        }
         var url = p.portalUrl.trim()
         if (p.type == ProfileType.XTREAM && url.isNotEmpty()) {
             if (!url.contains("://")) url = "http://$url"

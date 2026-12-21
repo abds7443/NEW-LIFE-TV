@@ -39,8 +39,28 @@ object LinkParser {
      * Reads a TXT / M3U text: a real M3U playlist is kept as it is; lines of "name, link" or bare
      * stream links become a playlist; Xtream / portal / playlist links become subscriptions.
      */
+    /** A long link split over several lines when copied (lines starting / ending with ? & =) is joined again. */
+    fun joinBroken(text: String): String {
+        val out = ArrayList<String>()
+        for (raw in text.lines()) {
+            val l = raw.trim()
+            val prev = out.lastOrNull()
+            if (prev != null && l.isNotEmpty() && prev.contains("://") && !prev.contains(' ') &&
+                (l[0] in "?&=" || prev.last() in "?&=/" ) && !l.contains("://")
+            ) out[out.size - 1] = prev + l
+            else out += l
+        }
+        return out.joinToString("\n")
+    }
+
+    /** Repairs links that lost letters when copied: "ttp://", "htp://", "http//", "hxxp://". */
+    fun repair(text: String): String = text
+        .replace(Regex("(?im)(^|[\\s,|;=])(?:ttps|htps|htttps)://"), "$1https://")
+        .replace(Regex("(?im)(^|[\\s,|;=])(?:ttp|htp|httpp|hxxp|htttp|tp)://"), "$1http://")
+        .replace(Regex("(?i)\\bhttp(s?)//"), "http$1://")
+
     fun analyze(text: String, defaultMac: String = ""): Analysis {
-        val clean0 = text.removePrefix("\uFEFF")
+        val clean0 = joinBroken(repair(text.removePrefix("\uFEFF")))
         // provider message written as  host / username=… / password=…  on separate lines
         val userM = Regex("(?im)^\\s*(?:username|user|اسم المستخدم)\\s*[=:]\\s*(\\S+)").find(clean0)
         val passM = Regex("(?im)^\\s*(?:password|pass|كلمة المرور)\\s*[=:]\\s*(\\S+)").find(clean0)

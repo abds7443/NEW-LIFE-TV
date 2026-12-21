@@ -225,6 +225,7 @@ class PlayerActivity : ComponentActivity() {
         ProfileStore.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         resizeIdx = ProfileStore.settings.value.resizeMode.coerceIn(0, 3)
+        zoom = ProfileStore.settings.value.videoScale.takeIf { it in 0.5f..3f } ?: 1f
         buildUi()
         handleIntent(intent)
     }
@@ -241,13 +242,17 @@ class PlayerActivity : ComponentActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         container = FrameLayout(this)
         root.addView(container, FrameLayout.LayoutParams(-1, -1))
+        // picture size chosen last time (e.g. 95% for TVs that cut the edges)
+        container.scaleX = zoom
+        container.scaleY = zoom
 
         // transparent layer that toggles the controls on tap (touch screens)
         // gestures: tap = controls, pinch = zoom, double tap = zoom 150%/100%,
         // swipe up/down right half = volume, left half = brightness, swipe left/right = next/previous channel
         val touch = View(this).apply { isFocusable = false }
         val scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScale(detector: ScaleGestureDetector): Boolean { setZoom(zoom * detector.scaleFactor); return true }
+            override fun onScale(detector: ScaleGestureDetector): Boolean { setZoom(zoom * detector.scaleFactor, save = false); return true }
+            override fun onScaleEnd(detector: ScaleGestureDetector) { setZoom(zoom) }
         })
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean { swipeAcc = 0f; return true }
@@ -311,6 +316,7 @@ class PlayerActivity : ComponentActivity() {
         add("-10s") { engine?.seekBy(-10_000) }
         add("+10s") { engine?.seekBy(10_000) }
         engineButton = add("VLC") { switchEngine() }
+        add(L.t("📐 الإطار", "📐 Frame")) { frameDialog() }
         add(L.t("⚙ المزيد", "⚙ More")) { moreDialog() }
         add(L.t("خيارات", "Options")) { optionsDialog() }
         add(L.t("الجودة", "Quality")) { engine?.tracks(0) }
@@ -865,6 +871,7 @@ class PlayerActivity : ComponentActivity() {
         val actions = ArrayList<() -> Unit>()
         fun opt(label: String, action: () -> Unit) { labels += label; actions += action }
         if (!isLive) opt(L.t("⏩ سرعة التشغيل", "⏩ Playback speed") + " (${speed}x)") { speedDialog() }
+        opt(L.t("📐 إطار وحجم الصورة", "📐 Picture frame & size") + " (${(zoom * 100).toInt()}%)") { frameDialog() }
         opt(L.t("💬 إضافة ترجمة من ملف (SRT / ASS / VTT)", "💬 Load subtitle file (SRT / ASS / VTT)")) { pickSubtitle.launch("*/*") }
         opt(L.t("🌐 إضافة ترجمة من رابط", "🌐 Load subtitle from a link")) { subtitleUrlDialog() }
         opt(L.t("⏱ تأخير الترجمة", "⏱ Subtitle delay") + " ($subDelayMs ms)") { delayDialog(subtitle = true) }
@@ -1032,12 +1039,37 @@ class PlayerActivity : ComponentActivity() {
         showOsd("☀ ${(lp.screenBrightness * 100).toInt()}%")
     }
 
-    /** Zooms the picture between 50% and 300% (pinch, double tap, buttons or +/- keys). */
-    private fun setZoom(z: Float) {
-        zoom = z.coerceIn(0.5f, 3f)
+    /** Zooms the picture between 50% and 300% (pinch, double tap, buttons or +/- keys); remembered for next time. */
+    private fun setZoom(z: Float, save: Boolean = true) {
+        zoom = (Math.round(z.coerceIn(0.5f, 3f) * 100) / 100f)
         container.scaleX = zoom
         container.scaleY = zoom
+        if (save) ProfileStore.updateSettings { it.copy(videoScale = zoom) }
         showOsd("🔍 ${(zoom * 100).toInt()}%")
+    }
+
+    /** Picture frame: fit / fill the whole screen / zoom, and size a little smaller or bigger. */
+    private fun frameDialog() {
+        val labels = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
+        fun opt(label: String, action: () -> Unit) { labels += label; actions += action }
+        fun mode(i: Int) { resizeIdx = i; engine?.setResize(i); ProfileStore.updateSettings { it.copy(resizeMode = i) }; showOsd(resizeNames[i]) }
+        opt(L.t("⬜ ملاءمة (بدون قص)", "⬜ Fit (no crop)") + if (resizeIdx == 0) "  ✓" else "") { mode(0) }
+        opt(L.t("⛶ تعبئة كامل الشاشة (مطّ)", "⛶ Fill whole screen (stretch)") + if (resizeIdx == 1) "  ✓" else "") { mode(1) }
+        opt(L.t("🔲 تعبئة كامل الشاشة (قص الأطراف)", "🔲 Fill whole screen (crop edges)") + if (resizeIdx == 2) "  ✓" else "") { mode(2) }
+        for (pct in intArrayOf(85, 90, 95, 100, 105, 110, 120)) {
+            val label = when {
+                pct < 100 -> L.t("➖ تصغير قليلاً $pct%", "➖ A little smaller $pct%")
+                pct > 100 -> L.t("➕ تكبير $pct%", "➕ Bigger $pct%")
+                else -> L.t("↺ الحجم الطبيعي 100%", "↺ Normal size 100%")
+            }
+            opt(label + if (Math.round(zoom * 100) == pct) "  ✓" else "") { setZoom(pct / 100f) }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(L.t("📐 إطار وحجم الصورة (يُحفظ لكل القنوات)", "📐 Picture frame & size (kept for all channels)"))
+            .setItems(labels.toTypedArray()) { _, i -> actions[i]() }
+            .setNegativeButton(L.t("إغلاق", "Close"), null)
+            .show()
     }
 
     // ------------------------------------------------------------------ actions
