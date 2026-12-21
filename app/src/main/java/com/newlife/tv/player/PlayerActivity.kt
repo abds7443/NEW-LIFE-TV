@@ -139,6 +139,8 @@ class PlayerActivity : ComponentActivity() {
         fun setAudioDelay(ms: Long): Boolean
         fun setSubtitleDelay(ms: Long): Boolean
         fun addSubtitle(file: File): Boolean
+        /** false while a video track exists but no picture has been drawn yet. */
+        fun hasPicture(): Boolean = true
     }
 
     /** What is being watched (movies / episodes: resume position; channels: recently watched). */
@@ -227,7 +229,6 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ProfileStore.init(this)
-        com.newlife.tv.data.ErrorLog.log("player", L.t("فُتحت شاشة التشغيل", "Player screen opened"))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         resizeIdx = ProfileStore.settings.value.resizeMode.coerceIn(0, 3)
         zoom = ProfileStore.settings.value.videoScale.takeIf { it in 0.5f..3f } ?: 1f
@@ -237,8 +238,6 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        com.newlife.tv.data.ErrorLog.log("player", L.t("شاشة التشغيل استقبلت طلباً جديداً", "Player screen got a new request") +
-            if (inPip()) " (PiP)" else "")
         setIntent(intent)
         handleIntent(intent)
     }
@@ -374,6 +373,7 @@ class PlayerActivity : ComponentActivity() {
         saveWatch()
         watch = intent.getStringExtra(EXTRA_WATCH)?.let { gson.fromJson(it, WatchItem::class.java) }
             ?: entry?.takeIf { it.kind != ContentKind.LIVE }?.let { e -> realOwner(e)?.let { (pid, inner) -> WatchItem(pid, inner) } }
+        tooBigShown = false
         resumed = false; speed = 1f; audioDelayMs = 0; subDelayMs = 0
         prefetched.clear()
         failTried.clear()
@@ -482,6 +482,14 @@ class PlayerActivity : ComponentActivity() {
                 onEngineError(L.t("الفيلم لا يتقدم (لا تصل بيانات)", "The movie does not move (no data)") + " (${eng.name})", false)
             }
         }
+        // sound but black screen (decoder gives no picture on this box): try the other player
+        lifecycleScope.launch {
+            delay(9_000)
+            if (engine === eng && !isFinishing && !tooBigShown && eng.isPlaying() && eng.position() > 2000 && !eng.hasPicture()) {
+                ready = false
+                onEngineError(L.t("صوت بدون صورة", "Sound but no picture") + " (${eng.name})", true)
+            }
+        }
     }
 
     /** Server and original entry of [e] (entries of the "all servers" mode carry their server in the id). */
@@ -555,6 +563,35 @@ class PlayerActivity : ComponentActivity() {
         spinner.visibility = if (buffering) View.VISIBLE else View.GONE
     }
 
+    private var tooBigShown = false
+
+    /**
+     * The picture is larger than this device can decode (e.g. 8K on a 4K box): the sound plays
+     * but the screen stays black. Offer to look for a smaller version of the same movie.
+     */
+    private fun tooBig(w: Int, h: Int, mime: String) {
+        if (tooBigShown || isFinishing) return
+        tooBigShown = true
+        val e = entry
+        val max = DeviceCaps.maxHeight(mime)
+        val label = when { h >= 4000 || w >= 7000 -> "8K"; h >= 2000 || w >= 3800 -> "4K"; else -> "${h}p" }
+        com.newlife.tv.data.ErrorLog.log("player", L.t("الجهاز لا يدعم دقة ", "Device cannot decode ") + "$label ($w×$h)", mime)
+        val b = AlertDialog.Builder(this)
+            .setTitle(L.t("⚠ الجهاز لا يدعم دقة $label", "⚠ This device cannot show $label"))
+            .setMessage(L.t(
+                "الصورة ${w}×${h} أكبر مما يستطيع هذا الجهاز عرضه (أقصى دقة تقريباً ${max}p)، لذلك يظهر الصوت فقط والشاشة سوداء.\n\nاختر نسخة 4K أو HD من نفس الفيلم.",
+                "The picture ${w}×${h} is larger than this device can show (about ${max}p max), so only the sound plays.\n\nPick a 4K or HD version of the same movie."))
+            .setNegativeButton(L.t("رجوع", "Back")) { _, _ -> finish() }
+            .setNeutralButton(L.t("متابعة بالصوت", "Keep the sound")) { d, _ -> d.dismiss() }
+        if (e != null && e.kind != ContentKind.LIVE) {
+            b.setPositiveButton(L.t("🔍 ابحث عن نسخة 4K / HD", "🔍 Find a 4K / HD version")) { _, _ ->
+                Session.findBetterFor = e
+                finish()
+            }
+        }
+        runCatching { b.show().getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus() }
+    }
+
     private fun onVideoSize(w: Int, h: Int) {
         qualityLabel = if (h > 0) "${w}×$h ${L.quality(h)}" else ""
         updateInfo()
@@ -579,7 +616,7 @@ class PlayerActivity : ComponentActivity() {
             startPlayback(r, ENGINE_EXO)
             return
         }
-        if (ProfileStore.settings.value.playerEngine == "auto") {
+        if (ProfileStore.settings.value.playerEngine == "auto" || !isLive) {
             val other = if (engineKind == ENGINE_EXO) ENGINE_VLC else ENGINE_EXO
             if (other !in tried) {
                 Toast.makeText(this, L.t("جارٍ التشغيل بمشغل ", "Trying ") + (if (other == ENGINE_VLC) "VLC" else "ExoPlayer") + "…", Toast.LENGTH_SHORT).show()
@@ -636,7 +673,7 @@ class PlayerActivity : ComponentActivity() {
                     val e = engine
                     val pos = e?.position() ?: 0
                     if (pos > 5000) { dbg.visibility = View.GONE; return@launch }
-                    dbg.visibility = View.VISIBLE
+                    dbg.visibility = if (shownMs >= 8000) View.VISIBLE else View.GONE
                     dbg.text = "v${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}  •  " +
                         (e?.name ?: L.t("لا مشغل", "no player")) + "  •  " +
                         (if (e?.isPlaying() == true) "▶" else "⏸") + " ${pos / 1000}s  •  " +
@@ -1348,6 +1385,11 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
+                    tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }?.getTrackFormat(0)?.let { f ->
+                        if (f.width > 0 && !DeviceCaps.canDecode(f.sampleMimeType, f.width, f.height)) {
+                            tooBig(f.width, f.height, f.sampleMimeType ?: "")
+                        }
+                    }
                     // Audio or video present but no decoder for it (e.g. AC3 on some devices) -> let VLC try.
                     val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                     val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
@@ -1357,12 +1399,20 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 override fun onVideoSizeChanged(videoSize: VideoSize) = onVideoSize(videoSize.width, videoSize.height)
+                override fun onRenderedFirstFrame() { firstFrame = true }
             })
             pv.player = player
             p = player
             player.setMediaItem(item.build())
             player.prepare()
             player.playWhenReady = true
+        }
+
+        private var firstFrame = false
+        override fun hasPicture(): Boolean {
+            val pl = p ?: return true
+            val hasVideo = pl.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+            return firstFrame || !hasVideo
         }
 
         override fun release() { pv.player = null; p?.release(); p = null }

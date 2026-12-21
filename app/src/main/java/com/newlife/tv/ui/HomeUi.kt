@@ -255,6 +255,7 @@ fun HomeScreen(vm: MainViewModel) {
     }
 
     vm.vodDialog?.let { VodDialog(vm, it) }
+    if (vm.betterChoices != null) BetterDialog(vm)
 }
 
 /** Closes the app completely (the only way out; BACK never quits). */
@@ -678,6 +679,9 @@ private fun VodDialog(vm: MainViewModel, e: MediaEntry) {
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 NButton(L.t("تشغيل", "Play"), Icons.Filled.PlayArrow, primary = true) { vm.vodDialog = null; vm.play(ctx, e) }
+                NButton(if (vm.qualityRank(e) == -1) L.t("🔍 نسخة 4K / HD", "🔍 4K / HD version") else L.t("🔍 نسخ أخرى", "🔍 Other versions")) {
+                    vm.vodDialog = null; vm.findBetter(e)
+                }
                 NButton(if (vm.isFav(e)) L.t("إزالة من المفضلة", "Unfavorite") else L.t("المفضلة", "Favorite"), Icons.Filled.Favorite) { vm.toggleFav(e) }
                 if (!adminHidden()) NButton(L.t("تنزيل", "Download"), Icons.Filled.FiberManualRecord) { vm.recordNow(e, 600); vm.vodDialog = null }
             }
@@ -1320,4 +1324,46 @@ private fun SpeedSection(vm: MainViewModel) {
             color = Palette.Text2, fontSize = 12.sp,
         )
     }
+}
+
+
+/** Other versions of a movie (4K / Full HD / HD first, 8K last). */
+@Composable
+private fun BetterDialog(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val list = vm.betterChoices ?: return
+    val src = vm.betterFor
+    AlertDialog(
+        onDismissRequest = { vm.betterChoices = null },
+        title = { Text(L.t("نسخ أخرى من: ", "Other versions of: ") + (src?.let { vm.baseTitle(it.title) } ?: "")) },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                if (vm.betterSearching) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(22.dp)); Spacer(Modifier.width(10.dp))
+                        Text(L.t("جارٍ البحث في كل مجموعات الأفلام…", "Searching all movie groups…"))
+                    }
+                } else if (list.isEmpty()) {
+                    Text(L.t("لم أجد نسخة أخرى. جرّب البحث 🔍 بجزء من الاسم.", "No other version found. Try 🔍 Search with part of the name."))
+                }
+                list.forEach { m ->
+                    val r = vm.qualityRank(m)
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(8.dp))
+                            .tvClick { vm.betterChoices = null; vm.play(ctx, m) }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(vm.qualityLabel(r), color = if (r == -1) Palette.Danger else Palette.Gold, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(80.dp))
+                        Text(m.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (list.any { vm.qualityRank(it) == -1 }) {
+                    Text(L.t("⚠ نسخ 8K غالباً لا تظهر صورتها على هذا الجهاز.", "⚠ 8K versions usually show no picture on this device."),
+                        color = Palette.Text2, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.betterChoices = null }) { Text(L.t("إغلاق", "Close")) } },
+    )
 }

@@ -50,6 +50,11 @@ class MainActivity : FragmentActivity() {
         ) vm.vpnConnect()
     }
 
+    override fun onResume() {
+        super.onResume()
+        vm.checkFindBetter()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         handleShare(intent)

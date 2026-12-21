@@ -14,6 +14,7 @@ import com.newlife.tv.data.PlayRequest
 import com.newlife.tv.data.Profile
 import com.newlife.tv.data.Season
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -226,13 +227,13 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
             )
             return PlayRequest(url, userAgent = playerUa, title = entry.title, isLive = true).also { Alternates.put(url, alt) }
         }
-        learnM3uBase()
+        if (!m3uChecked) kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { learnM3uBase() }
         val links = vodLinks(if (entry.kind == ContentKind.VOD) "movie" else "series", entry.id, entry.extension)
         return PlayRequest(links.first(), userAgent = playerUa, title = entry.title).also { Alternates.put(links.first(), links.drop(1)) }
     }
 
     override suspend fun resolveEpisode(series: MediaEntry, season: Season, episode: Episode): PlayRequest {
-        learnM3uBase()
+        if (!m3uChecked) kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { learnM3uBase() }
         val links = vodLinks("series", episode.id, episode.extension)
         return PlayRequest(
             links.first(), userAgent = playerUa,

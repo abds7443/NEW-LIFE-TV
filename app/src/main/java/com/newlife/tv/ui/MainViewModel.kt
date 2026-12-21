@@ -781,11 +781,82 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ================================================================ other versions of a movie
+    /** Versions of a movie found by [findBetter] (null = dialog closed). */
+    var betterChoices by mutableStateOf<List<MediaEntry>?>(null)
+    var betterFor by mutableStateOf<MediaEntry?>(null)
+    var betterSearching by mutableStateOf(false); private set
+
+    private val qualityWords = Regex("(?i)\\b(8k|4k|uhd|fhd|hd|sd|hdr|hdr10|dv|top|multi|vip|1080p?|2160p?|720p?|4320p?|8192p?|x265|x264|hevc|remux|bluray|web[- ]?dl|webrip)\\b")
+
+    /** "8K - The Prestige (2006)" -> "the prestige 2006" (prefix, quality words and signs removed). */
+    fun baseTitle(t: String): String {
+        var x = t
+        // "AR-TN - name", "4K-TOP - name", "8K | name": drop a short prefix before the separator
+        Regex("^\\s*([^\\-|:]{1,14})\\s*[-|:]\\s+").find(x)?.let { m -> if (m.groupValues[1].trim().length <= 12) x = x.substring(m.range.last + 1) }
+        x = qualityWords.replace(x, " ")
+        x = x.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        return x.replace(Regex("\\s+"), " ")
+    }
+
+    /** 3 = 4K, 2 = Full HD, 1 = HD, 0 = other, -1 = 8K (too big for most boxes). */
+    fun qualityRank(e: MediaEntry, catTitle: String = ""): Int {
+        val t = (e.title + " " + catTitle).lowercase()
+        return when {
+            Regex("\\b(8k|4320p?|8192p?)\\b").containsMatchIn(t) -> -1
+            Regex("\\b(4k|uhd|2160p?)\\b").containsMatchIn(t) -> 3
+            Regex("\\b(fhd|1080p?)\\b").containsMatchIn(t) -> 2
+            Regex("\\b(hd|720p?)\\b").containsMatchIn(t) -> 1
+            else -> 0
+        }
+    }
+
+    fun qualityLabel(r: Int) = when (r) { 3 -> "4K"; 2 -> "Full HD"; 1 -> "HD"; -1 -> "8K"; else -> "SD / ?" }
+
+    /** Looks for the same movie in every movie group and shows the versions found (best first, 8K last). */
+    fun findBetter(e: MediaEntry) {
+        val p = provider ?: run { toast = L.t("اتصل بالسيرفر أولاً", "Connect to the server first"); return }
+        if (betterSearching) return
+        betterFor = e
+        betterSearching = true
+        betterChoices = emptyList()
+        viewModelScope.launch {
+            try {
+                val want = baseTitle(e.title)
+                if (want.length < 2) { betterChoices = null; toast = L.t("اسم الفيلم قصير جداً للبحث", "Title too short to search"); return@launch }
+                val key = "${e.kind}|${IptvProvider.ALL}"
+                val all = cache[key] ?: p.entries(e.kind, IptvProvider.ALL).also { cache[key] = it }
+                val cats = runCatching { p.categories(e.kind) }.getOrDefault(emptyList()).associate { it.id to it.title }
+                val found = all.filter { it.id != e.id && baseTitle(it.title) == want && visibleEntry(e.kind, it) }
+                    .sortedByDescending { qualityRank(it, cats[it.categoryId].orEmpty()) }
+                    .take(30)
+                betterChoices = found
+                if (found.isEmpty()) toast = L.t("لم أجد نسخة أخرى من هذا الفيلم", "No other version of this movie found")
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                betterChoices = null
+                toast = L.t("تعذر البحث: ", "Search failed: ") + ex.message
+            } finally {
+                betterSearching = false
+            }
+        }
+    }
+
+    /** Called when the home screen comes back: the player may have asked for another version. */
+    fun checkFindBetter() {
+        val e = Session.findBetterFor ?: return
+        Session.findBetterFor = null
+        findBetter(e)
+    }
+
     // ================================================================ playback
     private fun launchPlayer(context: Context, req: PlayRequest, entry: MediaEntry?, list: List<MediaEntry>, watch: WatchItem? = null) {
         stopPreview()
         val st = ProfileStore.settings.value
-        if (st.playerEngine == "external" || st.externalPlayer) {
+        // movies always open in the app's own player (proven to work); channels follow the setting
+        if ((st.playerEngine == "external" || st.externalPlayer) && (entry == null || entry.kind == ContentKind.LIVE)) {
+            com.newlife.tv.data.ErrorLog.log("play", L.t("فُتح في مشغل خارجي", "Opened in an external player"))
             ExternalPlayer.open(context, req); return
         }
         Session.zapList = list.filter { needsPin(it) == null }
@@ -809,7 +880,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val key = needsPin(e)
-        if (key != null) { withUnlock(key, L.t("هذه القناة مقفلة", "This item is locked")) { play(context, e, list) }; return }
+        if (key != null) {
+            com.newlife.tv.data.ErrorLog.log("play", L.t("مقفل بالرقم السري: ", "Locked by PIN: ") + e.title)
+            withUnlock(key, L.t("هذه القناة مقفلة", "This item is locked")) { play(context, e, list) }; return
+        }
         if (e.kind != ContentKind.LIVE) toast = L.t("جارٍ فتح: ", "Opening: ") + e.title
         com.newlife.tv.data.ErrorLog.step("play ${e.kind}: ${e.title}")
         viewModelScope.launch {

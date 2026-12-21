@@ -63,6 +63,8 @@ object Session {
     @Volatile var zapOwners: List<String> = emptyList()
     /** Channel list shown on the home screen, offered as a source in multi-view. */
     @Volatile var multiSource: List<MediaEntry> = emptyList()
+    /** Movie the player could not show (too big for this device): the home screen looks for another version. */
+    @Volatile var findBetterFor: MediaEntry? = null
 }
 
 /**
