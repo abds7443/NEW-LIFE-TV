@@ -36,6 +36,37 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
      * what other apps use, so it is tried first for movies and series.
      */
     @Volatile private var streamBase: String? = null
+    /**
+     * Address used by the provider's own M3U playlist (get.php). Apps that play from the playlist
+     * (like many "MyTV" style players) use these links, which can point to another host or port.
+     */
+    @Volatile private var m3uBase: String? = null
+    @Volatile private var m3uChecked = false
+
+    /** Reads only the start of get.php to learn which address the playlist links use. */
+    private suspend fun learnM3uBase() = withContext(Dispatchers.IO) {
+        if (m3uChecked) return@withContext
+        m3uChecked = true
+        runCatching {
+            val url = "$base/get.php?username=$user&password=$pass&type=m3u_plus&output=ts"
+            Http.client.newCall(Http.request(url, mapOf("User-Agent" to playerUa))).execute().use { r ->
+                if (!r.isSuccessful) return@use
+                val src = r.body?.source() ?: return@use
+                var n = 0
+                while (n < 400) {
+                    val line = src.readUtf8Line() ?: break
+                    n++
+                    val t = line.trim()
+                    if (t.startsWith("http", true) && "/$user/" in t) {
+                        val h = t.toHttpUrlOrNull() ?: break
+                        val b = "${h.scheme}://${h.host}:${h.port}"
+                        if (b.trimEnd('/') != base.trimEnd('/')) m3uBase = b
+                        break
+                    }
+                }
+            }
+        }
+    }
     /** Last few lists only (a full movie list can hold 100 000 entries). */
     private val cache = object : LinkedHashMap<String, List<MediaEntry>>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MediaEntry>>?) =
@@ -178,7 +209,7 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
     private fun vodLinks(path: String, id: String, ext: String): List<String> {
         val exts = (listOf(ext.ifBlank { "mp4" }) + listOf("mp4", "mkv", "ts", "m3u8")).distinct()
         // the address the user typed first (what other apps use), then the server's own streaming address
-        val bases = listOfNotNull(base, streamBase).distinct()
+        val bases = listOfNotNull(base, m3uBase, streamBase).distinct()
         val out = ArrayList<String>()
         exts.take(1).forEach { e -> bases.forEach { b -> out += "$b/$path/$user/$pass/$id.$e" } }
         exts.drop(1).forEach { e -> out += "${bases.first()}/$path/$user/$pass/$id.$e" }
@@ -195,11 +226,13 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
             )
             return PlayRequest(url, userAgent = playerUa, title = entry.title, isLive = true).also { Alternates.put(url, alt) }
         }
+        learnM3uBase()
         val links = vodLinks(if (entry.kind == ContentKind.VOD) "movie" else "series", entry.id, entry.extension)
         return PlayRequest(links.first(), userAgent = playerUa, title = entry.title).also { Alternates.put(links.first(), links.drop(1)) }
     }
 
     override suspend fun resolveEpisode(series: MediaEntry, season: Season, episode: Episode): PlayRequest {
+        learnM3uBase()
         val links = vodLinks("series", episode.id, episode.extension)
         return PlayRequest(
             links.first(), userAgent = playerUa,
