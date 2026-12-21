@@ -36,7 +36,14 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
      * what other apps use, so it is tried first for movies and series.
      */
     @Volatile private var streamBase: String? = null
-    private val cache = ConcurrentHashMap<String, List<MediaEntry>>()
+    /** Last few lists only (a full movie list can hold 100 000 entries). */
+    private val cache = object : LinkedHashMap<String, List<MediaEntry>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MediaEntry>>?) =
+            size > 4 || (size > 1 && values.sumOf { it.size } > 60_000)
+    }
+    /** Repeated short texts (category ids, file types) shared instead of copied in every entry. */
+    private val pool = HashMap<String, String>()
+    private fun shared(v: String): String = if (v.length > 24) v else synchronized(pool) { pool.getOrPut(v) { v } }
 
     init {
         var u = profile.portalUrl.trim()
@@ -51,13 +58,16 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
         } else u.trimEnd('/')
     }
 
-    private fun api(action: String?, extra: Map<String, String> = emptyMap()): JsonElement? {
+    private fun apiUrl(action: String?, extra: Map<String, String> = emptyMap()): String {
         val b = "$base/player_api.php".toHttpUrl().newBuilder()
             .addQueryParameter("username", user).addQueryParameter("password", pass)
         action?.let { b.addQueryParameter("action", it) }
         extra.forEach { (k, v) -> b.addQueryParameter(k, v) }
-        return parseJson(Http.getString(b.build().toString(), mapOf("User-Agent" to playerUa)))
+        return b.build().toString()
     }
+
+    private fun api(action: String?, extra: Map<String, String> = emptyMap()): JsonElement? =
+        parseJson(Http.getString(apiUrl(action, extra), mapOf("User-Agent" to playerUa)))
 
     override suspend fun connect(): AccountInfo = withContext(Dispatchers.IO) {
         if (user.isBlank()) throw IOException(L.t("أدخل اسم المستخدم وكلمة المرور", "Enter username and password"))
@@ -102,31 +112,38 @@ class XtreamProvider(override val profile: Profile) : IptvProvider {
     }
 
     override suspend fun entries(kind: ContentKind, categoryId: String): List<MediaEntry> = withContext(Dispatchers.IO) {
-        cache.getOrPut("$kind|$categoryId") {
-            val action = when (kind) {
-                ContentKind.LIVE -> "get_live_streams"
-                ContentKind.VOD -> "get_vod_streams"
-                ContentKind.SERIES -> "get_series"
-            }
-            val extra = if (categoryId == IptvProvider.ALL) emptyMap() else mapOf("category_id" to categoryId)
-            api(action, extra).arr()?.mapNotNull { el -> el.obj()?.let { map(it, kind) } } ?: emptyList()
+        val key = "$kind|$categoryId"
+        synchronized(cache) { cache[key] }?.let { return@withContext it }
+        val action = when (kind) {
+            ContentKind.LIVE -> "get_live_streams"
+            ContentKind.VOD -> "get_vod_streams"
+            ContentKind.SERIES -> "get_series"
         }
+        val extra = if (categoryId == IptvProvider.ALL) emptyMap() else mapOf("category_id" to categoryId)
+        val out = ArrayList<MediaEntry>()
+        val ok = runCatching {
+            Http.streamJsonArray(apiUrl(action, extra), mapOf("User-Agent" to playerUa)) { o -> runCatching { out += map(o, kind) } }
+        }
+        if (ok.isFailure && out.isEmpty()) throw (ok.exceptionOrNull() ?: IOException("Xtream"))
+        out.trimToSize()
+        synchronized(cache) { cache[key] = out }
+        out
     }
 
     private fun map(o: JsonObject, kind: ContentKind): MediaEntry = when (kind) {
         ContentKind.LIVE -> MediaEntry(
-            id = o.s("stream_id"), title = o.s("name"), logo = o.s("stream_icon"), categoryId = o.s("category_id"),
+            id = o.s("stream_id"), title = o.s("name"), logo = o.s("stream_icon"), categoryId = shared(o.s("category_id")),
             kind = kind, number = o.i("num"), epgId = o.s("epg_channel_id"),
             catchupDays = if (o.s("tv_archive") == "1") o.i("tv_archive_duration", 1).coerceAtLeast(1) else 0,
         )
         ContentKind.VOD -> MediaEntry(
-            id = o.s("stream_id"), title = o.s("name"), logo = o.s("stream_icon"), categoryId = o.s("category_id"),
-            kind = kind, extension = o.s("container_extension").ifBlank { "mp4" }, rating = o.s("rating"),
-            plot = o.s("plot"), year = o.s("year"),
+            id = o.s("stream_id"), title = o.s("name"), logo = o.s("stream_icon"), categoryId = shared(o.s("category_id")),
+            kind = kind, extension = shared(o.s("container_extension").ifBlank { "mp4" }), rating = shared(o.s("rating").take(4)),
+            plot = o.s("plot").take(200), year = shared(o.s("year")),
         )
         ContentKind.SERIES -> MediaEntry(
-            id = o.s("series_id"), title = o.s("name"), logo = o.s("cover"), categoryId = o.s("category_id"),
-            kind = kind, plot = o.s("plot"), rating = o.s("rating"), year = o.s("releaseDate").take(4),
+            id = o.s("series_id"), title = o.s("name"), logo = o.s("cover"), categoryId = shared(o.s("category_id")),
+            kind = kind, plot = o.s("plot").take(200), rating = shared(o.s("rating").take(4)), year = shared(o.s("releaseDate").take(4)),
         )
     }
 

@@ -51,6 +51,27 @@ object Http {
         }
     }
 
+    /**
+     * Reads a big JSON array (thousands of movies) one object at a time, straight from the network:
+     * the whole text and the whole JSON tree are never in memory (they made the app run out of memory).
+     * Returns false when the answer is not an array.
+     */
+    fun streamJsonArray(url: String, headers: Map<String, String>, each: (com.google.gson.JsonObject) -> Unit): Boolean {
+        client.newCall(request(url, headers)).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("HTTP ${r.code} ${r.message}")
+            val body = r.body ?: return false
+            val reader = com.google.gson.stream.JsonReader(body.charStream())
+            reader.isLenient = true
+            if (reader.peek() != com.google.gson.stream.JsonToken.BEGIN_ARRAY) return false
+            reader.beginArray()
+            while (reader.hasNext()) {
+                val el = com.google.gson.JsonParser.parseReader(reader)
+                if (el.isJsonObject) each(el.asJsonObject)
+            }
+            return true
+        }
+    }
+
     fun getBytes(url: String, headers: Map<String, String> = emptyMap(), c: OkHttpClient = client): ByteArray {
         c.newCall(request(url, headers)).execute().use { r ->
             if (!r.isSuccessful) throw IOException("HTTP ${r.code} ${r.message}")

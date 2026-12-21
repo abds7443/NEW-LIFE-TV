@@ -119,7 +119,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Lists already loaded; the least recently used are dropped so memory stays low with many servers. */
     private val cache = object : LinkedHashMap<String, List<MediaEntry>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MediaEntry>>?): Boolean =
-            size > 10 || (size > 3 && values.sumOf { it.size } > 120_000)
+            size > 8 || (size > 2 && values.sumOf { it.size } > 80_000)
     }
     private var loadJob: Job? = null
     private var epgJob: Job? = null
