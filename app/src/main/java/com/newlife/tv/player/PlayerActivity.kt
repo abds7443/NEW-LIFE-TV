@@ -390,9 +390,9 @@ class PlayerActivity : ComponentActivity() {
     private fun preferredEngine(r: PlayRequest): String {
         val mode = ProfileStore.settings.value.playerEngine
         return when {
-            // movies / episodes over http: ExoPlayer is proven to play them on this kind of box
-            // (Doctor movie test), VLC stays as the fallback
-            !r.isLive && r.url.startsWith("http") && !needsVlc(r.url) -> ENGINE_EXO
+            // movies / episodes: VLC shows the picture of 4K / 8K files on boxes where ExoPlayer gives
+            // sound only (Allwinner); ExoPlayer stays as the fallback. "ExoPlayer" chosen in the settings is kept.
+            !r.isLive && r.url.startsWith("http") && mode != ENGINE_EXO -> ENGINE_VLC
             mode == ENGINE_VLC -> ENGINE_VLC
             mode == ENGINE_EXO -> ENGINE_EXO
             needsVlc(r.url) || needsVlc(r.title) -> ENGINE_VLC
