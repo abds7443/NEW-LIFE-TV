@@ -192,6 +192,8 @@ class PlayerActivity : ComponentActivity() {
     private var uaSearched = false
     /** Next alternate link to try (other server address / file type). */
     private var altIndex = 0
+    /** Alternate links of the item being opened (taken from its first link). */
+    private var altList: List<String>? = null
     private var ready = false
     private var req: PlayRequest? = null
     private var entry: MediaEntry? = null
@@ -371,7 +373,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun newSession() {
-        retries = 0; forceHls = false; uaSearched = false; tried.clear(); altIndex = 0
+        retries = 0; forceHls = false; uaSearched = false; tried.clear(); altIndex = 0; altList = null
         errorDialog?.dismiss(); errorDialog = null
     }
 
@@ -398,6 +400,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startPlayback(r: PlayRequest, kind: String?) {
+        if (altList == null) altList = com.newlife.tv.net.Alternates.get(r.url)
         req = r
         ready = false
         val k = kind ?: preferredEngine(r)
@@ -547,7 +550,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         // other addresses / file types for the same item (real streaming server, .mkv, .ts…)
-        val alts = r.alternates
+        val alts: List<String> = altList.orEmpty()
         if (altIndex < alts.size) {
             val next = alts[altIndex++]
             Toast.makeText(this, L.t("جارٍ تجربة رابط بديل ", "Trying another link ") + "($altIndex/${alts.size})…", Toast.LENGTH_SHORT).show()
