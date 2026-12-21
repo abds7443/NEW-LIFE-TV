@@ -167,6 +167,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        stopPreview()
         Session.provider = null
         activeProfile = null
         account = null
@@ -225,6 +226,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ================================================================ content
     fun selectSection(s: Section) {
+        if (s != Section.LIVE) stopPreview()
         section = s
         if (s == Section.HOME) { loadHomeRows(); return }
         val kind = s.kind ?: return
@@ -779,6 +781,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ================================================================ playback
     private fun launchPlayer(context: Context, req: PlayRequest, entry: MediaEntry?, list: List<MediaEntry>, watch: WatchItem? = null) {
+        stopPreview()
         val st = ProfileStore.settings.value
         if (st.playerEngine == "external" || st.externalPlayer) {
             ExternalPlayer.open(context, req); return
@@ -803,6 +806,71 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ================================================================ TV-style list: preview then full screen
+    /** Channel playing in the small preview of the right panel (wide screens). */
+    var preview by mutableStateOf<Pair<MediaEntry, PlayRequest>?>(null)
+    private var previewJob: Job? = null
+
+    /**
+     * OK on a channel: first press = small preview on the right (names stay visible),
+     * second press on the same channel = full screen. Phones go straight to full screen.
+     */
+    fun channelOk(context: Context, e: MediaEntry, list: List<MediaEntry>, wide: Boolean) {
+        if (!wide) { play(context, e, list); return }
+        if (preview?.first?.id == e.id) {
+            stopPreview()
+            play(context, e, list)
+            return
+        }
+        val p = provider ?: return
+        val key = needsPin(e)
+        if (key != null) { withUnlock(key, L.t("هذه القناة مقفلة", "This item is locked")) { channelOk(context, e, list, wide) }; return }
+        previewJob?.cancel()
+        preview = null
+        previewJob = viewModelScope.launch {
+            try {
+                val r = p.resolve(e)
+                preview = e to r.copy(userAgent = r.userAgent.ifBlank { p.playerUa })
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                toast = L.t("تعذر التشغيل: ", "Cannot play: ") + ex.message
+            }
+        }
+    }
+
+    fun stopPreview() { previewJob?.cancel(); preview = null }
+
+    // ================================================================ remote: back / focus zones
+    /** Where the remote focus is in the home screen: "rail", "cats" or "list". */
+    var zone = "rail"
+    /** Increased to ask the rail / the content list to take the focus. */
+    var railFocus by mutableStateOf(0)
+    var contentFocus by mutableStateOf(0)
+    var switchOpen by mutableStateOf(false)
+
+    fun catsNavKey(kind: ContentKind) = "cats|$kind|" + (activeProfile?.id ?: "")
+
+    /**
+     * BACK in the home screen never leaves the server: channels → groups → main menu.
+     * Leaving is only with Log out / Switch / Exit.
+     */
+    fun homeBack() {
+        if (preview != null) { stopPreview(); return }
+        val kind = section.kind
+        when {
+            zone == "list" && kind != null && wideLayout && section != Section.GUIDE -> {
+                val i = visibleCategories(kind).indexOfFirst { it.id == selectedCat[kind] }
+                if (i >= 0) pendingFocus[catsNavKey(kind)] = i else railFocus++
+            }
+            zone == "cats" || zone == "list" -> railFocus++
+            else -> toast = L.t("للخروج من البرنامج: زر ⏻ Exit • لتغيير السيرفر: 🔄 Switch", "To quit: ⏻ Exit • to change server: 🔄 Switch")
+        }
+    }
+
+    /** True when the groups are shown as a side column (wide TV screens). */
+    var wideLayout = false
 
     fun playEpisode(context: Context, series: MediaEntry, season: Season, ep: Episode) {
         val p = provider ?: return
@@ -1063,6 +1131,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val key = catKey(kind, id)
         withUnlock(if (isCatLocked(kind, id) && key !in unlocked) key else null, L.t("هذه المجموعة مقفلة", "This group is locked")) {
             selectCategory(kind, id)
+            // OK on a group: the focus goes into its channels / posters
+            contentFocus++
         }
     }
 

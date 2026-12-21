@@ -78,7 +78,10 @@ fun AppRoot(vm: MainViewModel) {
     val dir = if (L.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr
     CompositionLocalProvider(LocalLayoutDirection provides dir) {
         Surface(Modifier.fillMaxSize(), color = Palette.Bg) {
-            BackHandler(enabled = vm.stack.size > 1) { vm.back() }
+            // BACK never closes the app: only the Exit button does
+            BackHandler {
+                if (!vm.back()) vm.toast = L.t("للخروج من البرنامج استخدم زر ⏻ Exit", "Use the ⏻ Exit button to quit")
+            }
             if (vm.appLocked) {
                 LockScreen(vm)
             } else {

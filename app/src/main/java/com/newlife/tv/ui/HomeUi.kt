@@ -105,6 +105,10 @@ import com.newlife.tv.record.RecordingScheduler
 import com.newlife.tv.record.RecordingService
 import com.newlife.tv.record.RecordingStore
 import kotlinx.coroutines.delay
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import java.io.File
 
 private fun sectionIcon(s: Section): ImageVector = when (s) {
@@ -150,15 +154,22 @@ fun HomeScreen(vm: MainViewModel) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(20_000); now = System.currentTimeMillis() } }
 
+    // BACK never leaves the server here: channels → groups → main menu (Exit / Log out / Switch to leave)
+    androidx.activity.compose.BackHandler { vm.homeBack() }
+    if (vm.switchOpen) SwitchServerDialog(vm)
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val railCompact = maxWidth < 700.dp
     val railWidth = if (railCompact) 68.dp else 210.dp
     val wide = maxWidth - railWidth >= 1000.dp
+    vm.wideLayout = wide
     CompositionLocalProvider(LocalWide provides wide, LocalRailCompact provides railCompact) {
     Row(Modifier.fillMaxSize()) {
         // ---------------- navigation rail ----------------
         Column(
-            Modifier.width(railWidth).fillMaxHeight().background(Palette.Surface).verticalScroll(rememberScrollState()).padding(if (railCompact) 4.dp else 10.dp)
+            Modifier.width(railWidth).fillMaxHeight().background(Palette.Surface)
+                .onFocusChanged { if (it.hasFocus) vm.zone = "rail" }
+                .verticalScroll(rememberScrollState()).padding(if (railCompact) 4.dp else 10.dp)
         ) {
             if (!railCompact) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(6.dp)) {
@@ -171,7 +182,7 @@ fun HomeScreen(vm: MainViewModel) {
             Spacer(Modifier.height(10.dp))
             val hideAdmin = adminHidden()
             Section.entries.filter { !(hideAdmin && it == Section.RECORDINGS) }.forEach { s ->
-                RailItem(sectionIcon(s), sectionLabel(s), vm.section == s) { vm.selectSection(s) }
+                RailItem(sectionIcon(s), sectionLabel(s), vm.section == s, requestOn = if (vm.section == s) vm.railFocus else 0) { vm.selectSection(s) }
             }
             Spacer(Modifier.height(10.dp))
             val railCtx = LocalContext.current
@@ -183,7 +194,10 @@ fun HomeScreen(vm: MainViewModel) {
             RailItem(Icons.Filled.Spa, L.t("استرخاء", "Relax"), false) { vm.push(Screen.Relax(sleep = false)) }
             RailItem(Icons.Filled.Bedtime, L.t("النوم العميق", "Deep sleep"), false) { vm.push(Screen.Relax(sleep = true)) }
             RailItem(Icons.Filled.Refresh, L.t("تحديث", "Refresh"), false) { vm.refresh() }
-            RailItem(Icons.Filled.Logout, L.t("تبديل / خروج", "Switch / log out"), false) { vm.logout() }
+            RailItem(Icons.Filled.SwapHoriz, L.t("🔄 تبديل السيرفر (Switch)", "🔄 Switch server"), false) { vm.switchOpen = true }
+            RailItem(Icons.Filled.Logout, L.t("تسجيل الخروج (Log out)", "Log out"), false) { vm.logout() }
+            val exitCtx = LocalContext.current
+            RailItem(Icons.Filled.PowerSettingsNew, L.t("⏻ خروج من البرنامج (Exit)", "⏻ Exit app"), false) { exitApp(vm, exitCtx) }
             RailItem(Icons.Filled.AdminPanelSettings, if (hideAdmin) "B" else "A", false) { vm.toggleAdminMode() }
         }
 
@@ -241,10 +255,46 @@ fun HomeScreen(vm: MainViewModel) {
     vm.vodDialog?.let { VodDialog(vm, it) }
 }
 
+/** Closes the app completely (the only way out; BACK never quits). */
+fun exitApp(vm: MainViewModel, ctx: android.content.Context) {
+    vm.stopPreview()
+    (ctx as? android.app.Activity)?.finishAffinity()
+}
+
+/** "Switch": connect to another saved server directly, without going back to the list. */
 @Composable
-private fun RailItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SwitchServerDialog(vm: MainViewModel) {
+    val profiles by ProfileStore.profiles.collectAsState()
+    AlertDialog(
+        onDismissRequest = { vm.switchOpen = false },
+        title = { Text(L.t("🔄 تبديل السيرفر", "🔄 Switch server")) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(profiles) { p ->
+                    val current = p.id == vm.activeProfile?.id
+                    Text(
+                        (if (current) "▶ " else "") + p.displayName(),
+                        color = if (current) Palette.Accent else Color.White,
+                        modifier = Modifier.fillMaxWidth().tvClick(selected = current) {
+                            vm.switchOpen = false
+                            if (!current) vm.connect(p)
+                        }.padding(12.dp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { vm.switchOpen = false }) { Text(L.t("إغلاق", "Close")) } },
+    )
+}
+
+@Composable
+private fun RailItem(icon: ImageVector, label: String, selected: Boolean, requestOn: Int = 0, onClick: () -> Unit) {
+    val req = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (requestOn > 0) LaunchedEffect(requestOn) { delay(30); runCatching { req.requestFocus() } }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp).tvClick(selected = selected, onClick = onClick).padding(10.dp),
+        Modifier.fillMaxWidth().padding(vertical = 2.dp).focusRequester(req).tvClick(selected = selected, onClick = onClick).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, label, tint = if (selected) Palette.Accent else Palette.Text2, modifier = Modifier.size(22.dp))
@@ -259,10 +309,10 @@ private fun RailItem(icon: ImageVector, label: String, selected: Boolean, onClic
 private fun CategoryColumn(vm: MainViewModel, kind: ContentKind) {
     val cats = vm.visibleCategories(kind)
     val sel = vm.selectedCat[kind]
-    val navKey = "cats|$kind|" + (vm.activeProfile?.id ?: "")
+    val navKey = vm.catsNavKey(kind)
     val state = rememberSavedList(vm, navKey)
     val nav = rememberListNav(vm, navKey, cats.size).also { it.list = state }
-    Column(Modifier.width(230.dp).fillMaxHeight().background(Palette.Surface.copy(alpha = 0.5f))) {
+    Column(Modifier.width(230.dp).fillMaxHeight().background(Palette.Surface.copy(alpha = 0.5f)).onFocusChanged { if (it.hasFocus) vm.zone = "cats" }) {
     ListNavBar(nav, state)
     LazyColumn(Modifier.weight(1f).padding(6.dp).then(nav.keys), state = state) {
         itemsIndexed(cats) { i, c ->
@@ -366,11 +416,16 @@ private fun LiveSection(vm: MainViewModel) {
             // each group remembers its scroll position and focused channel
             val chKey = "ch|" + (vm.activeProfile?.id ?: "") + "|" + vm.selectedCat[ContentKind.LIVE] + if (q.isBlank()) "" else "|q"
             val chState = rememberSavedList(vm, chKey)
-            val chNav = rememberListNav(vm, chKey, list.size).also { it.list = chState }
+            val chNav = rememberListNav(vm, chKey, list.size).also {
+                it.list = chState
+                it.indexOfNumber = { n -> list.indexOfFirst { e -> e.number == n }.takeIf { i -> i >= 0 } ?: (n - 1).takeIf { i -> i in list.indices } }
+            }
+            // OK on a group → the focus jumps into its channels (where you were last time)
+            LaunchedEffect(vm.contentFocus) { if (vm.contentFocus > 0) vm.pendingFocus[chKey] = (vm.focusIndex[chKey] ?: 0).coerceAtMost((list.size - 1).coerceAtLeast(0)) }
             ListNavBar(chNav, chState)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (list.isEmpty() && !vm.loading) EmptyHint(L.t("لا توجد قنوات في هذه المجموعة", "No channels in this group"))
-                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp).then(chNav.keys), state = chState) {
+                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp).onFocusChanged { if (it.hasFocus) vm.zone = "list" }.then(chNav.keys), state = chState) {
                     itemsIndexed(list) { i, e ->
                         // touch screens never "focus" a row, so load the now-playing info for visible rows
                         if (!wide) LaunchedEffect(e.id) { vm.loadEpg(e) }
@@ -378,7 +433,10 @@ private fun LiveSection(vm: MainViewModel) {
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 2.dp)
                                 .navItem(chNav, i)
-                                .tvClick(onLongClick = { vm.itemMenu = e }, onFocus = { vm.focus(e) }) { vm.play(ctx, e, list) }
+                                .tvClick(selected = vm.preview?.first?.id == e.id, onLongClick = { vm.itemMenu = e }, onFocus = { vm.focus(e) }) {
+                                    // 1st OK = preview on the right, 2nd OK = full screen
+                                    vm.channelOk(ctx, e, list, wide)
+                                }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -474,6 +532,10 @@ private fun ChannelPanel(vm: MainViewModel, list: List<MediaEntry>) {
     val ctx = LocalContext.current
     val e = vm.focused
     Column(Modifier.width(340.dp).fillMaxHeight().background(Palette.Surface).padding(14.dp)) {
+        vm.preview?.let { (pe, req) ->
+            PreviewPlayer(req, pe.title)
+            Spacer(Modifier.height(10.dp))
+        }
         if (e == null || e.kind != ContentKind.LIVE) {
             Text(L.t("اختر قناة لعرض معلومات البرامج", "Focus a channel to see its programs"), color = Palette.Text2)
             Spacer(Modifier.height(8.dp))
@@ -565,7 +627,8 @@ private fun PosterGrid(vm: MainViewModel, list: List<MediaEntry>, key: String = 
     val gKey = "grid|$key"
     val gState = rememberSavedGrid(vm, gKey)
     val gNav = rememberListNav(vm, gKey, list.size).also { it.grid = gState }
-    Column(Modifier.fillMaxSize()) {
+    LaunchedEffect(vm.contentFocus) { if (vm.contentFocus > 0 && list.isNotEmpty()) vm.pendingFocus[gKey] = (vm.focusIndex[gKey] ?: 0).coerceAtMost(list.size - 1) }
+    Column(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) vm.zone = "list" }) {
     ListNavBar(gNav, grid = gState)
     LazyVerticalGrid(GridCells.Adaptive(140.dp), Modifier.weight(1f).fillMaxWidth().padding(8.dp).then(gNav.keys), state = gState) {
         itemsIndexed(list) { i, e ->

@@ -46,6 +46,24 @@ class ListNav(val vm: MainViewModel, val key: String, private val scope: Corouti
     var list: LazyListState? = null
     var grid: LazyGridState? = null
     var count: Int = 0
+    /** Channel number typed on the remote → position in the list (null = not found). */
+    var indexOfNumber: ((Int) -> Int?)? = null
+    private var digits = ""
+    private var digitJob: kotlinx.coroutines.Job? = null
+
+    private fun typeDigit(d: Int) {
+        val find = indexOfNumber ?: return
+        if (digits.length >= 5) digits = ""
+        digits += d
+        vm.toast = "▶ $digits"
+        digitJob?.cancel()
+        digitJob = scope.launch {
+            delay(1300)
+            val n = digits.toIntOrNull(); digits = ""
+            val i = n?.let(find)
+            if (i != null) jump(i) else vm.toast = L.t("لا توجد قناة بهذا الرقم", "No channel with this number")
+        }
+    }
 
     private val first: Int get() = list?.firstVisibleItemIndex ?: grid?.firstVisibleItemIndex ?: 0
     private val visible: Int
@@ -75,9 +93,19 @@ class ListNav(val vm: MainViewModel, val key: String, private val scope: Corouti
             Key.PageUp, Key.ChannelUp, Key.MediaRewind -> { page(-1); true }
             Key.MoveHome -> { jump(0); true }
             Key.MoveEnd -> { jump(count - 1); true }
-            else -> false
+            else -> {
+                val d = digitOf(ev.key)
+                if (d != null && indexOfNumber != null) { typeDigit(d); true } else false
+            }
         }
     }
+}
+
+private fun digitOf(k: Key): Int? = when (k) {
+    Key.Zero, Key.NumPad0 -> 0; Key.One, Key.NumPad1 -> 1; Key.Two, Key.NumPad2 -> 2; Key.Three, Key.NumPad3 -> 3
+    Key.Four, Key.NumPad4 -> 4; Key.Five, Key.NumPad5 -> 5; Key.Six, Key.NumPad6 -> 6; Key.Seven, Key.NumPad7 -> 7
+    Key.Eight, Key.NumPad8 -> 8; Key.Nine, Key.NumPad9 -> 9
+    else -> null
 }
 
 @Composable
@@ -116,7 +144,7 @@ fun rememberSavedGrid(vm: MainViewModel, key: String): LazyGridState {
  * and wraps Up on the first row / Down on the last row (lists only, [wrap] = true).
  */
 @Composable
-fun Modifier.navItem(nav: ListNav, index: Int, wrap: Boolean = true): Modifier {
+fun Modifier.navItem(nav: ListNav, index: Int, wrap: Boolean = true, pageLeftRight: Boolean = wrap): Modifier {
     val req = remember { FocusRequester() }
     val target = nav.vm.pendingFocus[nav.key]
     if (target == index) LaunchedEffect(target) {
@@ -128,10 +156,13 @@ fun Modifier.navItem(nav: ListNav, index: Int, wrap: Boolean = true): Modifier {
         .focusRequester(req)
         .onFocusChanged { if (it.isFocused) nav.vm.focusIndex[nav.key] = index }
         .onPreviewKeyEvent { ev ->
-            if (!wrap || ev.type != KeyEventType.KeyDown || nav.count < 2) return@onPreviewKeyEvent false
+            if (ev.type != KeyEventType.KeyDown || nav.count < 2) return@onPreviewKeyEvent false
             when {
-                ev.key == Key.DirectionUp && index == 0 -> { nav.jump(nav.count - 1); true }
-                ev.key == Key.DirectionDown && index == nav.count - 1 -> { nav.jump(0); true }
+                wrap && ev.key == Key.DirectionUp && index == 0 -> { nav.jump(nav.count - 1); true }
+                wrap && ev.key == Key.DirectionDown && index == nav.count - 1 -> { nav.jump(0); true }
+                // ► = next page, ◄ = previous page (while the names are shown)
+                pageLeftRight && ev.key == Key.DirectionRight -> { nav.page(+1); true }
+                pageLeftRight && ev.key == Key.DirectionLeft -> { nav.page(-1); true }
                 else -> false
             }
         }

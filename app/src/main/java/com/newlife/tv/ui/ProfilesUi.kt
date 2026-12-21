@@ -340,6 +340,8 @@ fun ProfilesScreen(vm: MainViewModel) {
             NButton(L.t("⚡ إضافة سريعة (لصق روابط)", "⚡ Quick add (paste links)"), primary = hide) { vm.quickAddOpen = true }
             ImportFileButton(vm)
             NButton(L.t("📲 استقبال من الموبايل", "📲 Receive from phone")) { vm.receiveOpen = true }
+            val exitCtx = LocalContext.current
+            NButton(L.t("⏻ خروج (Exit)", "⏻ Exit"), danger = true) { exitApp(vm, exitCtx) }
             val prog = vm.serversProgress
             if (prog == null) NButton(L.t("🩺 فحص السيرفرات", "🩺 Check servers")) { vm.checkServers() }
             else NButton(L.t("⏹ إيقاف الفحص ${prog.first}/${prog.second}", "⏹ Stop check ${prog.first}/${prog.second}")) { vm.cancelServersCheck() }
