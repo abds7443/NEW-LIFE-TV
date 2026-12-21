@@ -352,9 +352,15 @@ class PlayerActivity : ComponentActivity() {
             visibility = if (ProfileStore.settings.value.playerClock) View.VISIBLE else View.GONE
         }
         root.addView(clock, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = dp(8); marginEnd = dp(8) })
+        dbg = TextView(this).apply {
+            setTextColor(0xFFFFE082.toInt()); textSize = 13f
+            setBackgroundColor(0x99000000.toInt()); setPadding(dp(10), dp(4), dp(10), dp(4)); visibility = View.GONE
+        }
+        root.addView(dbg, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(8); marginStart = dp(8) })
         volumeControlStream = AudioManager.STREAM_MUSIC
         setContentView(root)
         startClock()
+        startDebugLine()
     }
 
     private fun handleIntent(intent: Intent) {
@@ -558,6 +564,7 @@ class PlayerActivity : ComponentActivity() {
         startJob?.cancel()
         val r = req ?: return
         attempt++
+        lastMsg = msg.lines().first()
         // every failed try is written to the Doctor report (not only the last one)
         com.newlife.tv.data.ErrorLog.log("player", L.t("محاولة ", "Try ") + "$attempt: " + msg.lines().first(),
             msg + "\n" + r.url, prov?.profile?.displayName() ?: "")
@@ -610,6 +617,34 @@ class PlayerActivity : ComponentActivity() {
      * connection (subscriptions with 1 connection refuse a second one for a few seconds).
      */
     private var attempt = 0
+    private lateinit var dbg: TextView
+    private var lastMsg = ""
+
+    /**
+     * Movies: a small status line (player, state, time, try) for the first minute, so a photo of
+     * the screen says what the player is doing. Hidden as soon as the movie really moves.
+     */
+    private fun startDebugLine() {
+        lifecycleScope.launch {
+            var shownMs = 0
+            while (!isFinishing && !isDestroyed && shownMs < 120_000) {
+                val r = req
+                if (r != null && !r.isLive) {
+                    val e = engine
+                    val pos = e?.position() ?: 0
+                    if (pos > 5000) { dbg.visibility = View.GONE; return@launch }
+                    dbg.visibility = View.VISIBLE
+                    dbg.text = "v${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}  •  " +
+                        (e?.name ?: L.t("لا مشغل", "no player")) + "  •  " +
+                        (if (e?.isPlaying() == true) "▶" else "⏸") + " ${pos / 1000}s  •  " +
+                        L.t("جاهز", "ready") + "=" + ready + "  •  " + L.t("محاولة", "try") + " $attempt" +
+                        (if (lastMsg.isNotBlank()) "\n" + lastMsg.take(120) else "") +
+                        "\n" + com.newlife.tv.data.ErrorLog.hideSecrets(r.url).substringAfter("://").take(80)
+                }
+                delay(1000); shownMs += 1000
+            }
+        }
+    }
 
     private fun retryLater(block: () -> Unit) {
         engine?.release(); engine = null

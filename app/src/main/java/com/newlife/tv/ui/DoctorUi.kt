@@ -188,12 +188,13 @@ fun DoctorScreen(vm: MainViewModel) {
     fun runCheck() { scope.launch { busy = true; checks = Doctor.checkup(ctx); busy = false } }
     var movieLines by remember { mutableStateOf<List<com.newlife.tv.net.MovieTest.Line>>(emptyList()) }
     var movieBusy by remember { mutableStateOf(false) }
+    var testedReq by remember { mutableStateOf<Pair<com.newlife.tv.data.PlayRequest, com.newlife.tv.data.MediaEntry>?>(null) }
     fun runMovieTest() {
         if (movieBusy) return
         movieBusy = true; movieLines = emptyList()
         scope.launch {
             val add: (Boolean, String) -> Unit = { ok, t -> movieLines = movieLines + com.newlife.tv.net.MovieTest.Line(ok, t) }
-            try { movieTest(ctx, add) } catch (e: Exception) { add(false, "✖ " + (e.message ?: e.javaClass.simpleName)) }
+            try { movieTest(ctx, add) { r, m -> testedReq = r to m } } catch (e: Exception) { add(false, "✖ " + (e.message ?: e.javaClass.simpleName)) }
             movieBusy = false
         }
     }
@@ -232,6 +233,12 @@ fun DoctorScreen(vm: MainViewModel) {
                         Text(l.text, fontSize = 13.sp, color = if (l.ok) Palette.Accent else Color0)
                     }
                     if (movieBusy) CircularProgressIndicator(Modifier.padding(6.dp))
+                    val tr = testedReq
+                    if (!movieBusy && tr != null) {
+                        NButton(L.t("▶ افتح هذا الفيلم في شاشة التشغيل", "▶ Open this movie in the player"), primary = true) {
+                            com.newlife.tv.player.PlayerActivity.start(ctx, tr.first, tr.second, -1, vm.activeProfile?.id)
+                        }
+                    }
                 }
                 Text(L.t("حالة الجهاز والاتصال", "Device & connection"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                 if (busy) CircularProgressIndicator(Modifier.padding(6.dp))
@@ -280,7 +287,8 @@ private fun ErrorCard(vm: MainViewModel, e: LogEntry) {
 
 
 /** Asks the server for one movie with every link / identity the app can use, and one live channel to compare. */
-private suspend fun movieTest(ctx: android.content.Context, add: (Boolean, String) -> Unit) {
+private suspend fun movieTest(ctx: android.content.Context, add: (Boolean, String) -> Unit,
+                              found: (com.newlife.tv.data.PlayRequest, com.newlife.tv.data.MediaEntry) -> Unit = { _, _ -> }) {
     val ver = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
     add(true, "NEW LIFE TV $ver")
     val p = com.newlife.tv.net.Session.provider
@@ -300,6 +308,7 @@ private suspend fun movieTest(ctx: android.content.Context, add: (Boolean, Strin
     if (movie == null) { add(false, L.t("✖ لم أجد أي فيلم في المجموعات", "✖ No movie found in the groups")); return }
     add(true, L.t("الفيلم: ", "Movie: ") + movie.title + "  [id ${movie.id}, ${movie.extension}]")
     val req = p.resolve(movie)
+    found(req, movie)
     val links = (listOf(req.url) + com.newlife.tv.net.Alternates.get(req.url)).distinct().take(6)
     add(true, "UA: " + com.newlife.tv.net.MovieTest.shortUa(req.userAgent) + "  —  " + req.userAgent.take(60))
     var working: String? = null
