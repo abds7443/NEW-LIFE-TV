@@ -852,6 +852,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ================================================================ playback
     private fun launchPlayer(context: Context, req: PlayRequest, entry: MediaEntry?, list: List<MediaEntry>, watch: WatchItem? = null) {
+        PreviewRegistry.stopAll()   // free the hardware decoder now (not at the next screen refresh)
         stopPreview()
         val st = ProfileStore.settings.value
         // movies always open in the app's own player (proven to work); channels follow the setting

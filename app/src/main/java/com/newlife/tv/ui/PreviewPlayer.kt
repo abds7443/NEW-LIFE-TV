@@ -75,15 +75,18 @@ fun PreviewPlayer(req: PlayRequest, title: String, modifier: Modifier = Modifier
             override fun onPlayerError(error: PlaybackException) { failed = true }
         }
         player.addListener(l)
-        onDispose { player.removeListener(l); player.release() }
+        PreviewRegistry.add(player)
+        onDispose { PreviewRegistry.remove(player); player.removeListener(l); player.release() }
     }
-    // pause in the background, play again when back
+    // in the background the preview is STOPPED (not only paused): a paused player keeps the
+    // hardware video decoder, and many boxes have only one 4K decoder -> the full-screen player
+    // then gets sound but a black picture.
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, player) {
         val obs = LifecycleEventObserver { _, ev ->
             when (ev) {
-                Lifecycle.Event.ON_STOP -> player.pause()
-                Lifecycle.Event.ON_START -> player.play()
+                Lifecycle.Event.ON_STOP -> player.stop()
+                Lifecycle.Event.ON_START -> if (player.playbackState == Player.STATE_IDLE) { player.prepare(); player.play() }
                 else -> Unit
             }
         }
@@ -110,4 +113,14 @@ fun PreviewPlayer(req: PlayRequest, title: String, modifier: Modifier = Modifier
         Text("▶ " + title + "   •   " + L.t("OK = ملء الشاشة", "OK = full screen"), color = Color.White, fontSize = 11.sp,
             modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 3.dp))
     }
+}
+
+
+/** Live previews on screen: stopped at once (decoder freed) before the full-screen player starts. */
+object PreviewRegistry {
+    private val players = java.util.Collections.synchronizedSet(LinkedHashSet<ExoPlayer>())
+    fun add(p: ExoPlayer) { players += p }
+    fun remove(p: ExoPlayer) { players -= p }
+    /** Must run on the main thread. */
+    fun stopAll() { synchronized(players) { players.toList() }.forEach { runCatching { it.stop() } } }
 }

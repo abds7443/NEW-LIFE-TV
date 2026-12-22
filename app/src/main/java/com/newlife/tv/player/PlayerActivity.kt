@@ -97,6 +97,8 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class PlayerActivity : ComponentActivity() {
 
     companion object {
+        /** Background thread closing the last VLC player (it holds the video decoder until done). */
+        @Volatile var releasing: Thread? = null
         private const val EXTRA_REQ = "req"
         private const val EXTRA_ENTRY = "entry"
         private const val EXTRA_INDEX = "index"
@@ -424,6 +426,18 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startPlayback(r: PlayRequest, kind: String?) {
+        // the previous VLC is still closing (it holds the video decoder): start once it is free
+        val rel = releasing
+        if (rel != null && rel.isAlive) {
+            spinner.visibility = View.VISIBLE
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { runCatching { rel.join(4000) } }
+                releasing = null
+                if (!isFinishing && !isDestroyed) startPlayback(r, kind)
+            }
+            return
+        }
+        com.newlife.tv.ui.PreviewRegistry.stopAll()
         if (altList == null) altList = com.newlife.tv.net.Alternates.get(r.url)
         req = r
         ready = false
@@ -605,6 +619,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun onVideoSize(w: Int, h: Int) {
+        // 4K / 8K pictures: a scaled video layer makes many boxes show black (sound only) -> original frame
+        if ((h >= 1600 || w >= 3000) && (container.scaleX != 1f || container.scaleY != 1f)) {
+            container.scaleX = 1f; container.scaleY = 1f
+            showOsd(L.t("4K: الإطار الأصلي 100%", "4K: original frame 100%"))
+        }
         qualityLabel = if (h > 0) "${w}×$h ${L.quality(h)}" else ""
         updateInfo()
         if (Build.VERSION.SDK_INT >= 26 && inPip()) runCatching { setPictureInPictureParams(pipParams()) }
@@ -1535,12 +1554,12 @@ class PlayerActivity : ComponentActivity() {
             // stop() can wait a long time on a server that does not answer: never on the main thread
             // (that froze the app until Android closed it)
             val p = mp; val lib = libVlc; val fd = pfd
-            Thread({
+            releasing = Thread({
                 runCatching { p.stop() }
                 runCatching { p.release() }
                 runCatching { lib.release() }
                 runCatching { fd?.close() }
-            }, "vlc-release").start()
+            }, "vlc-release").also { it.start() }
         }
 
         override fun seekTo(ms: Long) { if (mp.isSeekable) mp.setTime(ms.coerceAtLeast(0)) }
