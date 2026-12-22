@@ -143,6 +143,8 @@ class PlayerActivity : ComponentActivity() {
         fun addSubtitle(file: File): Boolean
         /** false while a video track exists but no picture has been drawn yet. */
         fun hasPicture(): Boolean = true
+        /** Video codec / decoder / colour details (stream info). */
+        fun decoderInfo(): String = ""
     }
 
     /** What is being watched (movies / episodes: resume position; channels: recently watched). */
@@ -438,6 +440,8 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         com.newlife.tv.ui.PreviewRegistry.stopAll()
+        // 4K / 8K named channels and movies: switch the box output before the picture arrives
+        if (Regex("(?i)(\\b(4k|8k|uhd|2160p?|3840p?|4320p?|8192p?)\\b)").containsMatchIn(r.title + " " + (entry?.title ?: ""))) matchDisplay(3840, 2160)
         if (altList == null) altList = com.newlife.tv.net.Alternates.get(r.url)
         req = r
         ready = false
@@ -589,6 +593,30 @@ class PlayerActivity : ComponentActivity() {
         spinner.visibility = if (buffering) View.VISIBLE else View.GONE
     }
 
+    private val liveEnds = ArrayList<Long>()
+
+    /**
+     * A live channel that was playing and was cut by the server (it happens often with IPTV):
+     * reconnect quietly to the same channel instead of showing an error. After 6 cuts in
+     * 2 minutes the normal error handling takes over.
+     */
+    private fun liveEnded() {
+        val r = req ?: return
+        val now = System.currentTimeMillis()
+        liveEnds.removeAll { now - it > 120_000 }
+        if (ready && liveEnds.size < 6) {
+            liveEnds += now
+            showOsd(L.t("🔄 إعادة الاتصال بالقناة…", "🔄 Reconnecting…"))
+            val kind = engineKind
+            ready = false
+            engine?.release(); engine = null
+            spinner.visibility = View.VISIBLE
+            lifecycleScope.launch { delay(1500); if (!isFinishing && !isDestroyed && req === r) startPlayback(r, kind) }
+            return
+        }
+        onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
+    }
+
     private var tooBigShown = false
 
     /**
@@ -618,7 +646,33 @@ class PlayerActivity : ComponentActivity() {
         runCatching { b.show().getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus() }
     }
 
+    private var modeSwitched = false
+
+    /**
+     * Many boxes run their screen at 1080p; on some (Allwinner) a 4K/8K picture is then not shown
+     * (sound only). Like other IPTV apps, switch the box output to its highest mode (4K) for this
+     * video, keeping the same refresh rate. Android puts the old mode back when the player closes.
+     */
+    private fun matchDisplay(w: Int, h: Int) {
+        if (Build.VERSION.SDK_INT < 23 || modeSwitched || (h < 1600 && w < 3000)) return
+        runCatching {
+            @Suppress("DEPRECATION") val d = windowManager.defaultDisplay
+            val cur = d.mode
+            val curMax = maxOf(cur.physicalWidth, cur.physicalHeight)
+            val best = d.supportedModes
+                .filter { maxOf(it.physicalWidth, it.physicalHeight) >= 3840 }
+                .minWithOrNull(compareBy({ kotlin.math.abs(it.refreshRate - cur.refreshRate) }, { -it.physicalWidth }))
+            if (best != null && maxOf(best.physicalWidth, best.physicalHeight) > curMax && best.modeId != cur.modeId) {
+                modeSwitched = true
+                window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+                showOsd(L.t("📺 تحويل خرج الجهاز إلى ", "📺 Box output switched to ") + "${best.physicalWidth}×${best.physicalHeight}")
+                com.newlife.tv.data.ErrorLog.log("player", "Display ${cur.physicalWidth}x${cur.physicalHeight} -> ${best.physicalWidth}x${best.physicalHeight}")
+            }
+        }
+    }
+
     private fun onVideoSize(w: Int, h: Int) {
+        matchDisplay(w, h)
         // 4K / 8K pictures: a scaled video layer makes many boxes show black (sound only) -> original frame
         if ((h >= 1600 || w >= 3000) && (container.scaleX != 1f || container.scaleY != 1f)) {
             container.scaleX = 1f; container.scaleY = 1f
@@ -1150,11 +1204,26 @@ class PlayerActivity : ComponentActivity() {
             if (h > 0) append(L.t("الدقة: ", "Resolution: ")).append("${w}×$h ${L.quality(h)}").append("\n")
             prov?.profile?.let { append(L.t("السيرفر: ", "Server: ")).append(it.displayName()).append("\n") }
             append("User-Agent: ").append(r.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }.take(80)).append("\n")
-            append(L.t("الرابط: ", "Link: ")).append(r.url.take(200))
+            engine?.decoderInfo()?.takeIf { it.isNotBlank() }?.let { append(it).append("\n") }
+            append(displayInfo()).append("\n")
+            append(L.t("الرابط: ", "Link: ")).append(com.newlife.tv.data.ErrorLog.hideSecrets(r.url).take(200))
         }
         AlertDialog.Builder(this).setTitle(L.t("معلومات البث", "Stream info")).setMessage(text)
             .setPositiveButton(L.t("إغلاق", "Close"), null).show()
     }
+
+    /** Screen mode now, best mode and HDR types of the box (for the stream info). */
+    private fun displayInfo(): String = runCatching {
+        @Suppress("DEPRECATION") val d = windowManager.defaultDisplay
+        val cur = d.mode
+        val modes = d.supportedModes.map { "${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate.toInt()}" }.distinct()
+        val hdr = if (Build.VERSION.SDK_INT >= 24) d.hdrCapabilities?.supportedHdrTypes?.joinToString(",") { t ->
+            when (t) { 1 -> "DolbyVision"; 2 -> "HDR10"; 3 -> "HLG"; 4 -> "HDR10+"; else -> "$t" }
+        }.orEmpty() else ""
+        L.t("الشاشة الآن: ", "Screen now: ") + "${cur.physicalWidth}x${cur.physicalHeight}@${cur.refreshRate.toInt()}\n" +
+            L.t("أوضاع الجهاز: ", "Box modes: ") + modes.take(8).joinToString(" ") + "\n" +
+            "HDR: " + hdr.ifBlank { "-" }
+    }.getOrDefault("")
 
     /** Always-visible clock + date (hidden under the controls bar and in PiP). */
     private fun startClock() {
@@ -1394,7 +1463,7 @@ class PlayerActivity : ComponentActivity() {
                         Player.STATE_READY -> { onBuffering(false); onReady() }
                         Player.STATE_BUFFERING -> onBuffering(true)
                         Player.STATE_ENDED -> {
-                            if (isLive) onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
+                            if (isLive) liveEnded()
                             else watch?.let { w -> val d = duration(); if (d > 0) ProfileStore.putHistory(w.copy(position = d, duration = d)) }
                         }
                         else -> Unit
@@ -1417,6 +1486,7 @@ class PlayerActivity : ComponentActivity() {
 
                 override fun onTracksChanged(tracks: Tracks) {
                     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }?.getTrackFormat(0)?.let { f ->
+                        if (f.width > 0) matchDisplay(f.width, f.height)
                         if (f.width > 0 && !DeviceCaps.canDecode(f.sampleMimeType, f.width, f.height)) {
                             tooBig(f.width, f.height, f.sampleMimeType ?: "")
                         }
@@ -1432,6 +1502,12 @@ class PlayerActivity : ComponentActivity() {
                 override fun onVideoSizeChanged(videoSize: VideoSize) = onVideoSize(videoSize.width, videoSize.height)
                 override fun onRenderedFirstFrame() { firstFrame = true }
             })
+            player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onVideoDecoderInitialized(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    name: String, initializedTimestampMs: Long, initializationDurationMs: Long,
+                ) { decoderName = name }
+            })
             pv.player = player
             p = player
             player.setMediaItem(item.build())
@@ -1440,6 +1516,16 @@ class PlayerActivity : ComponentActivity() {
         }
 
         private var firstFrame = false
+        private var decoderName = ""
+        override fun decoderInfo(): String {
+            val pl = p ?: return ""
+            val f = pl.videoFormat ?: return L.t("فيديو: -", "Video: -")
+            val color = f.colorInfo?.let { c ->
+                when (c.colorTransfer) { 6 -> "HDR10/PQ"; 7 -> "HLG"; else -> "SDR" } + " ${c.lumaBitdepth.takeIf { it > 0 }?.let { "${it}bit" } ?: ""}"
+            } ?: "SDR?"
+            return L.t("فيديو: ", "Video: ") + "${f.sampleMimeType} ${f.codecs ?: ""} ${f.width}x${f.height} ${if (f.frameRate > 0) "${f.frameRate.toInt()}fps" else ""} $color\n" +
+                L.t("فاك الترميز: ", "Decoder: ") + decoderName.ifBlank { "-" } + "  •  " + L.t("صورة: ", "Picture: ") + (if (firstFrame) "✓" else "✖")
+        }
         override fun hasPicture(): Boolean {
             val pl = p ?: return true
             val hasVideo = pl.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
@@ -1524,7 +1610,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                         MediaPlayer.Event.EncounteredError -> onEngineError(L.t("VLC لم يستطع فتح البث", "VLC could not open the stream"), false)
                         MediaPlayer.Event.EndReached -> {
-                            if (isLive) onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
+                            if (isLive) liveEnded()
                             else watch?.let { w -> val d = duration(); if (d > 0) ProfileStore.putHistory(w.copy(position = d, duration = d)) }
                         }
                         else -> Unit
@@ -1573,6 +1659,11 @@ class PlayerActivity : ComponentActivity() {
         override fun seekBy(ms: Long) { if (mp.isSeekable) mp.setTime((mp.time + ms).coerceAtLeast(0)) }
         override fun position() = mp.time.coerceAtLeast(0)
         private var gotVout = false
+        override fun decoderInfo(): String = runCatching {
+            val t = mp.currentVideoTrack
+            L.t("فيديو: ", "Video: ") + (t?.let { "${it.codec} ${it.width}x${it.height}" } ?: "-") +
+                "  •  " + L.t("نافذة صورة: ", "Video window: ") + (if (gotVout) "✓" else "✖")
+        }.getOrDefault("")
         /** VLC opened no video window although the file has a picture track (black screen, sound only). */
         override fun hasPicture(): Boolean = gotVout || runCatching { mp.videoTracksCount <= 0 }.getOrDefault(true)
         override fun duration() = mp.length.coerceAtLeast(0)
