@@ -1499,7 +1499,10 @@ class PlayerActivity : ComponentActivity() {
                     when (ev.type) {
                         MediaPlayer.Event.Playing -> { onBuffering(false); onReady() }
                         MediaPlayer.Event.Buffering -> onBuffering(ev.buffering < 100f && !ready)
-                        MediaPlayer.Event.Vout -> runCatching { val (w, h) = videoSize(); if (w > 0) onVideoSize(w, h) }
+                        MediaPlayer.Event.Vout -> {
+                            if (ev.voutCount > 0) gotVout = true
+                            runCatching { val (w, h) = videoSize(); if (w > 0) onVideoSize(w, h) }
+                        }
                         MediaPlayer.Event.EncounteredError -> onEngineError(L.t("VLC لم يستطع فتح البث", "VLC could not open the stream"), false)
                         MediaPlayer.Event.EndReached -> {
                             if (isLive) onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
@@ -1550,6 +1553,9 @@ class PlayerActivity : ComponentActivity() {
         override fun isPlaying() = mp.isPlaying
         override fun seekBy(ms: Long) { if (mp.isSeekable) mp.setTime((mp.time + ms).coerceAtLeast(0)) }
         override fun position() = mp.time.coerceAtLeast(0)
+        private var gotVout = false
+        /** VLC opened no video window although the file has a picture track (black screen, sound only). */
+        override fun hasPicture(): Boolean = gotVout || runCatching { mp.videoTracksCount <= 0 }.getOrDefault(true)
         override fun duration() = mp.length.coerceAtLeast(0)
         override fun setResize(idx: Int) { mp.setVideoScale(scales[idx.coerceIn(0, scales.size - 1)]) }
 
