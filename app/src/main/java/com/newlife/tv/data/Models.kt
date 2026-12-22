@@ -115,6 +115,8 @@ data class AppSettings(
     val playerEngine: String = "auto",
     /** package of the preferred external player ("" = ask every time) */
     val externalPackage: String = "",
+    /** 4K / 8K channels and movies: "internal" (app player) or "external" (preferred external player, e.g. Vimu) */
+    val uhdPlayer: String = "internal",
     // ---- parental control ----
     val parentalPin: String = "0000",
     val appLockEnabled: Boolean = false,

@@ -855,6 +855,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         PreviewRegistry.stopAll()   // free the hardware decoder now (not at the next screen refresh)
         stopPreview()
         val st = ProfileStore.settings.value
+        // 4K / 8K in the preferred external player when chosen in the settings (Vimu shows them on every box)
+        if (st.uhdPlayer == "external" && st.externalPackage.isNotBlank() &&
+            Regex("(?i)\\b(4k|8k|uhd|2160p?|3840p?|4320p?|8192p?)\\b").containsMatchIn(req.title + " " + (entry?.title ?: ""))
+        ) {
+            ExternalPlayer.open(context, req); return
+        }
         // movies always open in the app's own player (proven to work); channels follow the setting
         if ((st.playerEngine == "external" || st.externalPlayer) && (entry == null || entry.kind == ContentKind.LIVE)) {
             com.newlife.tv.data.ErrorLog.log("play", L.t("فُتح في مشغل خارجي", "Opened in an external player"))

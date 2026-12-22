@@ -78,6 +78,14 @@ fun SettingsContent(vm: MainViewModel) {
             remember { com.newlife.tv.player.ExternalPlayer.installed(pctx) },
             s.externalPackage,
         ) { v -> update { it.copy(externalPackage = v) } }
+        ChoiceRow(
+            L.t("قنوات وأفلام 4K / 8K تُفتح في", "4K / 8K channels and movies open in"),
+            listOf(
+                "internal" to L.t("مشغل البرنامج", "The app's player"),
+                "external" to L.t("المشغل الخارجي المفضل (مثل Vimu)", "Preferred external player (e.g. Vimu)"),
+            ),
+            s.uhdPlayer,
+        ) { v -> update { it.copy(uhdPlayer = v) } }
         ChoiceRow(L.t("صورة في صورة تلقائياً عند الخروج", "Auto picture-in-picture on Home"), yesNo, s.autoPip) { v -> update { it.copy(autoPip = v) } }
         ChoiceRow(L.t("إظهار الساعة والتاريخ أثناء المشاهدة", "Show clock & date while watching"), yesNo, s.playerClock) { v -> update { it.copy(playerClock = v) } }
         ChoiceRow(L.t("حجم التخزين المؤقت (ثانية)", "Buffer size (seconds)"), listOf(3, 8, 15, 30, 60).map { it to "$it" }, s.bufferSeconds) { v -> update { it.copy(bufferSeconds = v) } }

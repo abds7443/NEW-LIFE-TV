@@ -390,6 +390,7 @@ class PlayerActivity : ComponentActivity() {
         watch = intent.getStringExtra(EXTRA_WATCH)?.let { gson.fromJson(it, WatchItem::class.java) }
             ?: entry?.takeIf { it.kind != ContentKind.LIVE }?.let { e -> realOwner(e)?.let { (pid, inner) -> WatchItem(pid, inner) } }
         tooBigShown = false
+        useTunnel = false; externalTried = false
         resumed = false; speed = 1f; audioDelayMs = 0; subDelayMs = 0
         prefetched.clear()
         failTried.clear()
@@ -502,9 +503,8 @@ class PlayerActivity : ComponentActivity() {
      * for 20 seconds, it is treated as a failure so the next link / player is tried.
      */
     private fun watchProgress() {
-        if (isLive) return
         val eng = engine ?: return
-        lifecycleScope.launch {
+        if (!isLive) lifecycleScope.launch {
             val start = eng.position()
             delay(20_000)
             if (engine === eng && !isFinishing && eng.isPlaying() && eng.position() <= start + 500) {
@@ -516,8 +516,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             delay(9_000)
             if (engine === eng && !isFinishing && !tooBigShown && eng.isPlaying() && eng.position() > 2000 && !eng.hasPicture()) {
-                ready = false
-                onEngineError(L.t("صوت بدون صورة", "Sound but no picture") + " (${eng.name})", true)
+                noPicture(eng)
             }
         }
     }
@@ -594,6 +593,45 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private val liveEnds = ArrayList<Long>()
+    /** ExoPlayer in tunneled mode (set after a black picture, or for 4K / 8K titles). */
+    private var useTunnel = false
+    private var externalTried = false
+
+    private fun isUhdTitle(r: PlayRequest) =
+        Regex("(?i)\\b(4k|8k|uhd|2160p?|3840p?|4320p?|8192p?)\\b").containsMatchIn(r.title + " " + (entry?.title ?: ""))
+
+    /**
+     * Sound but black picture: 1) ExoPlayer tunneled  2) the other player  3) the preferred
+     * external player (e.g. Vimu) if one is chosen in the settings.
+     */
+    private fun noPicture(eng: Engine) {
+        val r = req ?: return
+        ready = false
+        if (eng is ExoEngine && !eng.tunneled) {
+            useTunnel = true
+            showOsd(L.t("🎞 صوت بدون صورة — تجربة الوضع المباشر للصورة…", "🎞 No picture — trying tunneled video…"))
+            engine?.release(); engine = null
+            lifecycleScope.launch { delay(800); if (!isFinishing && req === r) startPlayback(r, ENGINE_EXO) }
+            return
+        }
+        val other = if (engineKind == ENGINE_EXO) ENGINE_VLC else ENGINE_EXO
+        if (other !in tried) {
+            Toast.makeText(this, L.t("صوت بدون صورة — التشغيل بـ ", "No picture — playing with ") + (if (other == ENGINE_VLC) "VLC" else "ExoPlayer"), Toast.LENGTH_SHORT).show()
+            tried += engineKind
+            retryLater { startPlayback(r, other) }
+            return
+        }
+        val pkg = ProfileStore.settings.value.externalPackage
+        if (!externalTried && pkg.isNotBlank()) {
+            externalTried = true
+            Toast.makeText(this, L.t("الصورة لا تظهر هنا — فتح القناة في المشغل الخارجي", "No picture here — opening in the external player"), Toast.LENGTH_LONG).show()
+            engine?.release(); engine = null
+            ExternalPlayer.open(this, r)
+            finish()
+            return
+        }
+        onEngineError(L.t("صوت بدون صورة", "Sound but no picture") + " (${eng.name})", true)
+    }
 
     /**
      * A live channel that was playing and was cut by the server (it happens often with IPTV):
@@ -1456,7 +1494,13 @@ class PlayerActivity : ComponentActivity() {
             val renderers = DefaultRenderersFactory(this@PlayerActivity)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
-            val player = ExoPlayer.Builder(this@PlayerActivity, renderers).setMediaSourceFactory(msf).setLoadControl(load).build()
+            // Tunneled video (decoder -> screen directly, like Vimu): needed on many Allwinner boxes for 4K / 8K
+            tunneled = useTunnel || isUhdTitle(r)
+            val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this@PlayerActivity).apply {
+                if (tunneled) setParameters(buildUponParameters().setTunnelingEnabled(true))
+            }
+            val player = ExoPlayer.Builder(this@PlayerActivity, renderers).setMediaSourceFactory(msf).setLoadControl(load)
+                .setTrackSelector(selector).build()
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     when (state) {
@@ -1516,6 +1560,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         private var firstFrame = false
+        var tunneled = false
         private var decoderName = ""
         override fun decoderInfo(): String {
             val pl = p ?: return ""
