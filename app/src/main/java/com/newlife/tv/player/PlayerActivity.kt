@@ -323,6 +323,18 @@ class PlayerActivity : ComponentActivity() {
         add("+10s") { engine?.seekBy(10_000) }
         engineButton = add("VLC") { switchEngine() }
         add(L.t("📐 الإطار", "📐 Frame")) { frameDialog() }
+        // black picture with sound on some boxes: the other player usually shows it
+        add(L.t("🔄 تبديل المشغل", "🔄 Switch player")) {
+            val r = req
+            if (r != null) {
+                val next = if (engineKind == ENGINE_EXO) ENGINE_VLC else ENGINE_EXO
+                val pos = engine?.position() ?: 0L
+                Toast.makeText(this, L.t("التشغيل بـ ", "Playing with ") + (if (next == ENGINE_VLC) "VLC" else "ExoPlayer"), Toast.LENGTH_SHORT).show()
+                tried.clear()
+                startPlayback(r, next)
+                if (!isLive && pos > 3000) lifecycleScope.launch { delay(2500); engine?.seekBy(pos - (engine?.position() ?: 0L)) }
+            }
+        }
         add(L.t("⚙ المزيد", "⚙ More")) { moreDialog() }
         add(L.t("خيارات", "Options")) { optionsDialog() }
         add(L.t("الجودة", "Quality")) { engine?.tracks(0) }
