@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.size
+import com.newlife.tv.player.ChannelTest.Line as CTLine
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -200,23 +201,23 @@ fun DoctorScreen(vm: MainViewModel) {
             val add: (com.newlife.tv.player.ChannelTest.Line) -> Unit = { chLines = chLines + it }
             val T = com.newlife.tv.player.ChannelTest
             try {
-                add(T.Line(null, "📡 " + r.title.take(60)))
-                add(T.Line(null, ErrorLog.hideSecrets(r.url).substringAfter("://").take(90)))
-                add(T.Line(null, L.t("— ١) ماذا يرسل السيرفر —", "— 1) What the server sends —")))
+                add(CTLine(null, "📡 " + r.title.take(60)))
+                add(CTLine(null, ErrorLog.hideSecrets(r.url).substringAfter("://").take(90)))
+                add(CTLine(null, L.t("— ١) ماذا يرسل السيرفر —", "— 1) What the server sends —")))
                 T.analyze(r, add)
                 kotlinx.coroutines.delay(2500)
-                add(T.Line(null, L.t("— ٢) تشغيل حقيقي بمشغل البرنامج (الصورة الصغيرة) —", "— 2) Real playback with the app's player (small picture) —")))
+                add(CTLine(null, L.t("— ٢) تشغيل حقيقي بمشغل البرنامج (الصورة الصغيرة) —", "— 2) Real playback with the app's player (small picture) —")))
                 var ok = T.play(ctx, r, chSurface, false, add)
                 if (!ok) {
                     kotlinx.coroutines.delay(2500)
-                    add(T.Line(null, L.t("— ٣) نفس التشغيل بالمسار المباشر للصورة —", "— 3) Same with the direct video path —")))
+                    add(CTLine(null, L.t("— ٣) نفس التشغيل بالمسار المباشر للصورة —", "— 3) Same with the direct video path —")))
                     ok = T.play(ctx, r, chSurface, true, add)
                 }
-                add(T.Line(null, L.t("— الخلاصة —", "— Verdict —")))
-                add(T.Line(ok, verdict(chLines, ok)))
+                add(CTLine(null, L.t("— الخلاصة —", "— Verdict —")))
+                add(CTLine(ok, verdict(chLines, ok)))
                 ErrorLog.log("player", "Channel test: " + r.title, chLines.joinToString("\n") { it.text })
             } catch (e: Exception) {
-                add(T.Line(false, "✖ " + (e.message ?: e.javaClass.simpleName)))
+                add(CTLine(false, "✖ " + (e.message ?: e.javaClass.simpleName)))
             }
             chBusy = false
         }
