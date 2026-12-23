@@ -242,6 +242,9 @@ fun DoctorScreen(vm: MainViewModel) {
                     }
                     if (movieBusy) CircularProgressIndicator(Modifier.padding(6.dp))
                 }
+                Text(L.t("🎞 قدرة معالج الفيديو في هذا الجهاز", "🎞 Video chip of this device"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                val caps = remember { com.newlife.tv.player.DeviceCaps.report() }
+                Text(caps, fontSize = 13.sp)
                 Text(L.t("حالة الجهاز والاتصال", "Device & connection"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                 if (busy) CircularProgressIndicator(Modifier.padding(6.dp))
                 checks.forEach { (t, ok) -> Text((if (ok) "✅  " else "⚠  ") + t, color = if (ok) Color0 else Palette.Gold, fontSize = 14.sp) }

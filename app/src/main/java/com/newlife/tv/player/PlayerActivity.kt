@@ -390,7 +390,7 @@ class PlayerActivity : ComponentActivity() {
         watch = intent.getStringExtra(EXTRA_WATCH)?.let { gson.fromJson(it, WatchItem::class.java) }
             ?: entry?.takeIf { it.kind != ContentKind.LIVE }?.let { e -> realOwner(e)?.let { (pid, inner) -> WatchItem(pid, inner) } }
         tooBigShown = false
-        useTunnel = false; externalTried = false
+        useTunnel = false; externalTried = false; beyondShown = false
         resumed = false; speed = 1f; audioDelayMs = 0; subDelayMs = 0
         prefetched.clear()
         failTried.clear()
@@ -653,6 +653,17 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         onEngineError(L.t("انتهى البث من الخادم", "Stream ended by the server"), false)
+    }
+
+    private var beyondShown = false
+
+    /** The stream needs more than the box's video chip can do: say it once, suggest another version. */
+    private fun beyondDevice(why: String) {
+        if (beyondShown || isFinishing) return
+        beyondShown = true
+        com.newlife.tv.data.ErrorLog.log("player", L.t("البث أكبر من قدرة الجهاز: ", "Stream beyond device: ") + why, req?.title ?: "")
+        Toast.makeText(this, L.t("⚠ هذا البث أكبر من قدرة معالج الفيديو في الجهاز (", "⚠ This stream is beyond the box's video chip (") + why +
+            L.t(") — قد تظهر شاشة سوداء. جرّب نسخة HD/FHD.", ") — the picture may stay black. Try an HD/FHD version."), Toast.LENGTH_LONG).show()
     }
 
     private var tooBigShown = false
@@ -1531,6 +1542,8 @@ class PlayerActivity : ComponentActivity() {
                 override fun onTracksChanged(tracks: Tracks) {
                     tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }?.getTrackFormat(0)?.let { f ->
                         if (f.width > 0) matchDisplay(f.width, f.height)
+                        val why = DeviceCaps.whyNot(f.sampleMimeType, f.width, f.height, f.frameRate, (f.colorInfo?.lumaBitdepth ?: 8) > 8)
+                        if (why.isNotBlank()) beyondDevice(why)
                         if (f.width > 0 && !DeviceCaps.canDecode(f.sampleMimeType, f.width, f.height)) {
                             tooBig(f.width, f.height, f.sampleMimeType ?: "")
                         }
@@ -1568,7 +1581,9 @@ class PlayerActivity : ComponentActivity() {
             val color = f.colorInfo?.let { c ->
                 when (c.colorTransfer) { 6 -> "HDR10/PQ"; 7 -> "HLG"; else -> "SDR" } + " ${c.lumaBitdepth.takeIf { it > 0 }?.let { "${it}bit" } ?: ""}"
             } ?: "SDR?"
+            val why = DeviceCaps.whyNot(f.sampleMimeType, f.width, f.height, f.frameRate, (f.colorInfo?.lumaBitdepth ?: 8) > 8)
             return L.t("فيديو: ", "Video: ") + "${f.sampleMimeType} ${f.codecs ?: ""} ${f.width}x${f.height} ${if (f.frameRate > 0) "${f.frameRate.toInt()}fps" else ""} $color\n" +
+                (if (why.isNotBlank()) L.t("⚠ أكبر من قدرة الجهاز: ", "⚠ Beyond this device: ") + why + "\n" else L.t("✅ ضمن قدرة الجهاز\n", "✅ Within device limits\n")) +
                 L.t("فاك الترميز: ", "Decoder: ") + decoderName.ifBlank { "-" } + "  •  " + L.t("صورة: ", "Picture: ") + (if (firstFrame) "✓" else "✖")
         }
         override fun hasPicture(): Boolean {

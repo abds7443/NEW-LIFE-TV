@@ -27,4 +27,70 @@ object DeviceCaps {
     fun maxHeight(mime: String): Int = listOf(4320, 2160, 1440, 1080, 720).firstOrNull { h ->
         canDecode(mime, h * 16 / 9, h)
     } ?: 720
+
+    data class Dec(val name: String, val mime: String, val hw: Boolean, val maxW: Int, val maxH: Int,
+                   val fps4k: Int, val tenBit: Boolean)
+
+    private val VIDEO = listOf("video/avc" to "H.264", "video/hevc" to "H.265/HEVC", "video/x-vnd.on2.vp9" to "VP9",
+        "video/av01" to "AV1", "video/dolby-vision" to "Dolby Vision", "video/mpeg2" to "MPEG-2")
+
+    /** Video decoders of this device with their real limits (hardware first). */
+    fun decoders(): List<Dec> = runCatching {
+        val out = ArrayList<Dec>()
+        for (info in MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos) {
+            if (info.isEncoder) continue
+            for (t in info.supportedTypes) {
+                if (VIDEO.none { it.first.equals(t, true) }) continue
+                val caps = runCatching { info.getCapabilitiesForType(t) }.getOrNull() ?: continue
+                val v = caps.videoCapabilities ?: continue
+                val n = info.name.lowercase()
+                val hw = if (android.os.Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated
+                         else !(n.startsWith("omx.google") || n.startsWith("c2.android"))
+                val maxW = v.supportedWidths.upper
+                val maxH = v.supportedHeights.upper
+                val fps4k = if (v.isSizeSupported(3840, 2160)) runCatching { v.getSupportedFrameRatesFor(3840, 2160).upper.toInt() }.getOrDefault(0) else 0
+                val ten = caps.profileLevels.any { pl ->
+                    (t.equals("video/hevc", true) && pl.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10) ||
+                    (t.equals("video/x-vnd.on2.vp9", true) && pl.profile == android.media.MediaCodecInfo.CodecProfileLevel.VP9Profile2)
+                }
+                out += Dec(info.name, t.lowercase(), hw, maxW, maxH, fps4k, ten)
+            }
+        }
+        out.sortedWith(compareBy({ VIDEO.indexOfFirst { v -> v.first.equals(it.mime, true) } }, { !it.hw }))
+    }.getOrDefault(emptyList())
+
+    fun label(mime: String) = VIDEO.firstOrNull { it.first.equals(mime, true) }?.second ?: mime
+
+    /** Text for the Doctor / stream info: what the device can really decode. */
+    fun report(): String = buildString {
+        val list = decoders()
+        if (list.isEmpty()) { append("-"); return@buildString }
+        for ((mime, name) in VIDEO) {
+            val ds = list.filter { it.mime.equals(mime, true) }
+            if (ds.isEmpty()) { append("✖ $name: ").append(if (mime == "video/dolby-vision") "غير مدعوم / not supported" else "-").append("\n"); continue }
+            val best = ds.firstOrNull { it.hw } ?: ds.first()
+            append(if (best.hw) "✅ " else "⚠ ").append(name).append(": ")
+                .append(if (best.hw) "HW " else "SW ").append("${best.maxW}×${best.maxH}")
+                .append(if (best.fps4k > 0) " • 4K≤${best.fps4k}fps" else " • 4K ✖")
+                .append(if (mime == "video/hevc" || mime == "video/x-vnd.on2.vp9") (if (best.tenBit) " • 10bit ✓" else " • 10bit ✖") else "")
+                .append("  (${best.name})\n")
+        }
+    }.trimEnd()
+
+    /**
+     * Why this stream may show no picture here: "" when it fits the device, otherwise a short
+     * reason (picture too big, frame rate too high for 4K, 10-bit not supported, Dolby Vision).
+     */
+    fun whyNot(mime: String?, w: Int, h: Int, fps: Float, tenBit: Boolean): String {
+        if (mime.isNullOrBlank() || w <= 0) return ""
+        val m = if (mime.equals("video/dolby-vision", true)) "video/hevc" else mime
+        val ds = decoders().filter { it.mime.equals(m, true) && it.hw }
+        if (mime.equals("video/dolby-vision", true) && decoders().none { it.mime == "video/dolby-vision" })
+            return "Dolby Vision ✖"
+        if (ds.isEmpty()) return label(mime) + ": " + "no hardware decoder"
+        if (ds.none { it.maxW >= w && it.maxH >= h || it.maxW >= h && it.maxH >= w }) return "${w}×${h} > ${ds.maxOf { it.maxW }}×${ds.maxOf { it.maxH }}"
+        if (w >= 3800 && fps > 1 && ds.maxOf { it.fps4k } in 1 until (fps.toInt() - 1)) return "4K ${fps.toInt()}fps > ${ds.maxOf { it.fps4k }}fps"
+        if (tenBit && ds.none { it.tenBit }) return "10-bit ✖"
+        return ""
+    }
 }
