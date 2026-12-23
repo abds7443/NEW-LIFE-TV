@@ -145,6 +145,8 @@ class PlayerActivity : ComponentActivity() {
         fun hasPicture(): Boolean = true
         /** Video codec / decoder / colour details (stream info). */
         fun decoderInfo(): String = ""
+        /** One short line: frames drawn / dropped (shown on screen for 4K channels). */
+        fun stats(): String = ""
     }
 
     /** What is being watched (movies / episodes: resume position; channels: recently watched). */
@@ -417,6 +419,9 @@ class PlayerActivity : ComponentActivity() {
     // ---------------------------------------------------------------- playback
     private fun preferredEngine(r: PlayRequest): String {
         val mode = ProfileStore.settings.value.playerEngine
+        // 4K / 8K channels: the Doctor channel test showed their picture with plain ExoPlayer
+        // (VLC and the direct mode stay black on this kind of box) -> always start there
+        if (r.isLive && isUhdTitle(r)) return ENGINE_EXO
         when (PlayMemory.get(this, r)) {
             ENGINE_VLC -> return ENGINE_VLC
             ENGINE_EXO -> return ENGINE_EXO
@@ -473,6 +478,7 @@ class PlayerActivity : ComponentActivity() {
         if (altList == null) altList = com.newlife.tv.net.Alternates.get(r.url)
         req = r
         ready = false
+        playStartedAt = System.currentTimeMillis()
         val k = kind ?: preferredEngine(r)
         engine?.release()
         engine = null
@@ -543,8 +549,13 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             delay(12_000)
             val r = req
-            if (r != null && engine === eng && eng.isPlaying() && eng.hasPicture() && tsReq == null)
-                PlayMemory.put(this@PlayerActivity, r, if (eng is ExoEngine && eng.tunneled) PlayMemory.EXO_TUNNEL else engineKind)
+            // VLC and the direct (tunneled) mode cannot tell a black screen from a picture:
+            // remembering them kept channels black for good -> only a counted ExoPlayer picture
+            // (live) is remembered; VLC only for movies
+            if (r != null && engine === eng && eng.isPlaying() && eng.hasPicture() && tsReq == null) {
+                if (eng is ExoEngine && !eng.tunneled && eng.framesDrawn() > 0) PlayMemory.put(this@PlayerActivity, r, ENGINE_EXO)
+                else if (eng is VlcEngine && !r.isLive) PlayMemory.put(this@PlayerActivity, r, ENGINE_VLC)
+            }
         }
         // sound but black screen (decoder gives no picture on this box): try the other player
         lifecycleScope.launch {
@@ -1006,6 +1017,7 @@ class PlayerActivity : ComponentActivity() {
      */
     private var attempt = 0
     private lateinit var dbg: TextView
+    private var playStartedAt = 0L
     private var lastMsg = ""
 
     /**
@@ -1015,12 +1027,19 @@ class PlayerActivity : ComponentActivity() {
     private fun startDebugLine() {
         lifecycleScope.launch {
             var shownMs = 0
-            while (!isFinishing && !isDestroyed && shownMs < 120_000) {
+            while (!isFinishing && !isDestroyed) {
                 val r = req
-                if (r != null && !r.isLive) {
+                if (r != null && r.isLive && isUhdTitle(r)) {
+                    // 4K channels: what the player really does, for the first 40 s (photo for the Doctor)
+                    val e = engine
+                    dbg.visibility = if (System.currentTimeMillis() - playStartedAt < 40_000) View.VISIBLE else View.GONE
+                    dbg.text = "v${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()} • 4K • " +
+                        (e?.stats()?.ifBlank { e.name } ?: L.t("لا مشغل", "no player")) +
+                        (if (lastMsg.isNotBlank()) "\n" + lastMsg.take(120) else "")
+                } else if (r != null && !r.isLive && shownMs < 120_000) {
                     val e = engine
                     val pos = e?.position() ?: 0
-                    if (pos > 5000) { dbg.visibility = View.GONE; return@launch }
+                    if (pos > 5000) { dbg.visibility = View.GONE; shownMs = 120_000; delay(1000); continue }
                     dbg.visibility = if (shownMs >= 8000) View.VISIBLE else View.GONE
                     dbg.text = "v${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}  •  " +
                         (e?.name ?: L.t("لا مشغل", "no player")) + "  •  " +
@@ -1028,7 +1047,7 @@ class PlayerActivity : ComponentActivity() {
                         L.t("جاهز", "ready") + "=" + ready + "  •  " + L.t("محاولة", "try") + " $attempt" +
                         (if (lastMsg.isNotBlank()) "\n" + lastMsg.take(120) else "") +
                         "\n" + com.newlife.tv.data.ErrorLog.hideSecrets(r.url).substringAfter("://").take(80)
-                }
+                } else dbg.visibility = View.GONE
                 delay(1000); shownMs += 1000
             }
         }
@@ -1828,7 +1847,9 @@ class PlayerActivity : ComponentActivity() {
             val ua = r.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }
             val http = OkHttpDataSource.Factory(Http.streamClient).setUserAgent(ua).setDefaultRequestProperties(r.headers)
             val dataSource = DefaultDataSource.Factory(this@PlayerActivity, http)
-            val extractors = DefaultExtractorsFactory().setTsExtractorFlags(
+            uhd = isUhdTitle(r)
+            // 4K: the same plain setup as the Doctor channel test (which shows the picture)
+            val extractors = if (uhd) DefaultExtractorsFactory() else DefaultExtractorsFactory().setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
             )
             val msf = DefaultMediaSourceFactory(dataSource, extractors)
@@ -1854,10 +1875,13 @@ class PlayerActivity : ComponentActivity() {
             }
             val minBuf = bufferMs
             // movies: ExoPlayer's own buffering (the setup that plays in the Doctor movie test)
-            val load = if (!r.isLive) DefaultLoadControl() else DefaultLoadControl.Builder()
+            val load = if (!r.isLive) DefaultLoadControl()
+            // 4K 10-bit live: more video before starting, so the slow decoder does not run late
+            else if (uhd) DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 3_000, 5_000).build()
+            else DefaultLoadControl.Builder()
                 .setBufferDurationsMs(minBuf, maxOf(minBuf * 2, 50_000), 1500, minOf(3000, minBuf))
                 .build()
-            val renderers = DefaultRenderersFactory(this@PlayerActivity)
+            val renderers = (if (uhd) SmoothUhdRenderers(this@PlayerActivity) else DefaultRenderersFactory(this@PlayerActivity))
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
             // Tunneled video (decoder -> screen directly, like Vimu): needed on many Allwinner boxes for 4K / 8K
@@ -1865,7 +1889,7 @@ class PlayerActivity : ComponentActivity() {
             // ask adaptive streams (HLS with several qualities) only for what this box + TV can show
             val best = DeviceCaps.bestHeight(this@PlayerActivity)
             val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this@PlayerActivity).apply {
-                setParameters(buildUponParameters()
+                setParameters(if (uhd) buildUponParameters().setTunnelingEnabled(tunneled) else buildUponParameters()
                     .setTunnelingEnabled(tunneled)
                     .setMaxVideoSize(if (best >= 2160) 4096 else best * 16 / 9 + 64, best + 32)
                     .setExceedVideoConstraintsIfNecessary(true))
@@ -1938,7 +1962,18 @@ class PlayerActivity : ComponentActivity() {
         }
 
         private var firstFrame = false
+        private var uhd = false
         var tunneled = false
+        fun framesDrawn(): Int = p?.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount } ?: 0
+        override fun stats(): String {
+            val c = p?.videoDecoderCounters ?: return "ExoPlayer${if (tunneled) " (direct)" else ""} • " + L.t("لا فاك ترميز بعد", "no decoder yet")
+            c.ensureUpdated()
+            val f = p?.videoFormat
+            return "ExoPlayer${if (tunneled) " (direct)" else ""} • ${decoderName.substringAfterLast('.').ifBlank { "-" }} • " +
+                (f?.let { "${it.width}x${it.height} " } ?: "") +
+                L.t("مرسومة ", "drawn ") + c.renderedOutputBufferCount + L.t(" • مُسقطة ", " • dropped ") + c.droppedBufferCount +
+                L.t(" • متخطاة ", " • skipped ") + c.skippedOutputBufferCount + L.t(" • صورة ", " • picture ") + (if (firstFrame) "✓" else "✖")
+        }
         private var decoderName = ""
         override fun decoderInfo(): String {
             val pl = p ?: return ""
@@ -1955,7 +1990,7 @@ class PlayerActivity : ComponentActivity() {
             if (tunneled) return true   // not reported in tunneled mode on many boxes
             val pl = p ?: return true
             val hasVideo = pl.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
-            return firstFrame || !hasVideo
+            return firstFrame || framesDrawn() > 0 || !hasVideo
         }
 
         override fun release() { pv.player = null; p?.release(); p = null }

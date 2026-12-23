@@ -55,6 +55,11 @@ class MainActivity : FragmentActivity() {
                 getSharedPreferences("play_memory", MODE_PRIVATE).edit().clear().apply()
                 mg.edit().putBoolean("uhd_safe_v1", true).apply()
             }
+            if (!mg.getBoolean("play_memory_v3", false)) {
+                // VLC / direct mode were remembered for 4K channels although the screen stayed black
+                getSharedPreferences("play_memory", MODE_PRIVATE).edit().clear().apply()
+                mg.edit().putBoolean("play_memory_v3", true).apply()
+            }
         }
         // device answer remembered apart from the settings: put it back if a backup restore removed it
         runCatching {
