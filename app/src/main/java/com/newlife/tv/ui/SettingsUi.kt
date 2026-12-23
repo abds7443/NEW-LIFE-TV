@@ -78,6 +78,18 @@ fun SettingsContent(vm: MainViewModel) {
             remember { com.newlife.tv.player.ExternalPlayer.installed(pctx) },
             s.externalPackage,
         ) { v -> update { it.copy(externalPackage = v) } }
+        Text(L.t("📺 ملف التلفزيون والجهاز: ", "📺 TV & box profile: ") + remember(s.tvMaxHeight, s.tvHdr) { com.newlife.tv.player.DeviceCaps.profileText(pctx) },
+            fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        ChoiceRow(
+            L.t("أقصى دقة للتلفزيون", "TV maximum resolution"),
+            listOf(0 to L.t("تلقائي (من HDMI)", "Auto (from HDMI)"), 4320 to "8K", 2160 to "4K", 1080 to "Full HD", 720 to "HD"),
+            s.tvMaxHeight,
+        ) { v -> update { it.copy(tvMaxHeight = v) } }
+        ChoiceRow(
+            L.t("التلفزيون يدعم HDR", "TV supports HDR"),
+            listOf("auto" to L.t("تلقائي", "Auto"), "yes" to L.t("نعم", "Yes"), "no" to L.t("لا", "No")),
+            s.tvHdr,
+        ) { v -> update { it.copy(tvHdr = v) } }
         ChoiceRow(
             L.t("قنوات وأفلام 4K / 8K تُفتح في", "4K / 8K channels and movies open in"),
             listOf(

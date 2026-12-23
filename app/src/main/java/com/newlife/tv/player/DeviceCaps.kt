@@ -93,4 +93,36 @@ object DeviceCaps {
         if (tenBit && ds.none { it.tenBit }) return "10-bit ✖"
         return ""
     }
+
+    /** Biggest picture the TV can show: from the settings, else the box's HDMI modes. */
+    fun tvMaxHeight(ctx: android.content.Context): Int {
+        val set = com.newlife.tv.data.ProfileStore.settings.value.tvMaxHeight
+        if (set > 0) return set
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val d = (ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay
+            d.supportedModes.maxOf { minOf(it.physicalWidth, it.physicalHeight) }
+        }.getOrDefault(2160)
+    }
+
+    fun tvHdr(ctx: android.content.Context): Boolean = when (com.newlife.tv.data.ProfileStore.settings.value.tvHdr) {
+        "yes" -> true
+        "no" -> false
+        else -> runCatching {
+            @Suppress("DEPRECATION")
+            val d = (ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay
+            (d.hdrCapabilities?.supportedHdrTypes?.isNotEmpty()) == true
+        }.getOrDefault(false)
+    }
+
+    /** Largest picture worth asking for: the smaller of the video chip limit and the TV. */
+    fun bestHeight(ctx: android.content.Context): Int {
+        val chip = decoders().filter { it.hw && (it.mime == "video/hevc" || it.mime == "video/avc") }.maxOfOrNull { minOf(it.maxW, it.maxH) } ?: 2160
+        return minOf(chip, tvMaxHeight(ctx))
+    }
+
+    fun profileText(ctx: android.content.Context): String =
+        "TV: ≤${tvMaxHeight(ctx)}p • HDR ${if (tvHdr(ctx)) "✓" else "✖"}  •  " +
+            "Box: ≤${decoders().filter { it.hw }.maxOfOrNull { minOf(it.maxW, it.maxH) } ?: 0}p  →  " +
+            "best: ${bestHeight(ctx)}p"
 }

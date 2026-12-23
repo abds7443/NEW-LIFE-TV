@@ -390,7 +390,7 @@ class PlayerActivity : ComponentActivity() {
         watch = intent.getStringExtra(EXTRA_WATCH)?.let { gson.fromJson(it, WatchItem::class.java) }
             ?: entry?.takeIf { it.kind != ContentKind.LIVE }?.let { e -> realOwner(e)?.let { (pid, inner) -> WatchItem(pid, inner) } }
         tooBigShown = false
-        useTunnel = false; externalTried = false; beyondShown = false
+        useTunnel = false; externalTried = false; beyondShown = false; hlsDowngradeTried = false
         resumed = false; speed = 1f; audioDelayMs = 0; subDelayMs = 0
         prefetched.clear()
         failTried.clear()
@@ -657,13 +657,41 @@ class PlayerActivity : ComponentActivity() {
 
     private var beyondShown = false
 
-    /** The stream needs more than the box's video chip can do: say it once, suggest another version. */
+    private var hlsDowngradeTried = false
+
+    /**
+     * The stream needs more than this box (or TV) can show. Like other IPTV apps:
+     * 1) Xtream live channel: ask the HLS (.m3u8) version - if the server offers several
+     *    qualities, the player takes the best one the box can show (no conversion on the box:
+     *    its 4 small cores cannot re-encode video, the server sends the lower quality);
+     * 2) otherwise propose another version of the same channel / movie (HD / FHD / 4K).
+     */
     private fun beyondDevice(why: String) {
         if (beyondShown || isFinishing) return
         beyondShown = true
-        com.newlife.tv.data.ErrorLog.log("player", L.t("البث أكبر من قدرة الجهاز: ", "Stream beyond device: ") + why, req?.title ?: "")
-        Toast.makeText(this, L.t("⚠ هذا البث أكبر من قدرة معالج الفيديو في الجهاز (", "⚠ This stream is beyond the box's video chip (") + why +
-            L.t(") — قد تظهر شاشة سوداء. جرّب نسخة HD/FHD.", ") — the picture may stay black. Try an HD/FHD version."), Toast.LENGTH_LONG).show()
+        val r = req ?: return
+        com.newlife.tv.data.ErrorLog.log("player", L.t("البث أكبر من قدرة الجهاز: ", "Stream beyond device: ") + why, r.title)
+        val ts = r.url.substringBefore('?')
+        if (!hlsDowngradeTried && isLive && "/live/" in ts && ts.endsWith(".ts")) {
+            hlsDowngradeTried = true
+            showOsd(L.t("⚙ البث أكبر من قدرة الجهاز — طلب جودة مناسبة من السيرفر…", "⚙ Too big for this box — asking the server for a fitting quality…"))
+            val hls = r.copy(url = r.url.replace(Regex("\\.ts(\\?|$)"), ".m3u8$1"))
+            req = hls
+            engine?.release(); engine = null
+            forceHls = true
+            lifecycleScope.launch { delay(700); if (!isFinishing) { beyondShown = false; startPlayback(hls, ENGINE_EXO) } }
+            return
+        }
+        val e = entry
+        val b = AlertDialog.Builder(this)
+            .setTitle(L.t("⚠ أكبر من قدرة الجهاز", "⚠ Beyond this device"))
+            .setMessage(L.t(
+                "هذا البث يحتاج: $why\n\nأقصى ما يعرضه جهازك وتلفزيونك: ${DeviceCaps.bestHeight(this)}p.\nالجهاز لا يستطيع تحويل الجودة بنفسه، لذلك اختر نسخة أخرى من نفس القناة أو الفيلم (FHD / HD).",
+                "This stream needs: $why\n\nYour box + TV show at most ${DeviceCaps.bestHeight(this)}p.\nThe box cannot convert the quality itself, so pick another version (FHD / HD)."))
+            .setNeutralButton(L.t("متابعة", "Keep playing")) { d, _ -> d.dismiss() }
+            .setNegativeButton(L.t("رجوع", "Back")) { _, _ -> finish() }
+        if (e != null) b.setPositiveButton(L.t("🔍 نسخ أخرى", "🔍 Other versions")) { _, _ -> Session.findBetterFor = e; finish() }
+        runCatching { b.show().getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus() }
     }
 
     private var tooBigShown = false
@@ -1507,8 +1535,13 @@ class PlayerActivity : ComponentActivity() {
                 .setEnableDecoderFallback(true)
             // Tunneled video (decoder -> screen directly, like Vimu): needed on many Allwinner boxes for 4K / 8K
             tunneled = useTunnel || isUhdTitle(r)
+            // ask adaptive streams (HLS with several qualities) only for what this box + TV can show
+            val best = DeviceCaps.bestHeight(this@PlayerActivity)
             val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this@PlayerActivity).apply {
-                if (tunneled) setParameters(buildUponParameters().setTunnelingEnabled(true))
+                setParameters(buildUponParameters()
+                    .setTunnelingEnabled(tunneled)
+                    .setMaxVideoSize(if (best >= 2160) 4096 else best * 16 / 9 + 64, best + 32)
+                    .setExceedVideoConstraintsIfNecessary(true))
             }
             val player = ExoPlayer.Builder(this@PlayerActivity, renderers).setMediaSourceFactory(msf).setLoadControl(load)
                 .setTrackSelector(selector).build()

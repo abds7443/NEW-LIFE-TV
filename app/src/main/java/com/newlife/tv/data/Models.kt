@@ -117,6 +117,10 @@ data class AppSettings(
     val externalPackage: String = "",
     /** 4K / 8K channels and movies: "internal" (app player) or "external" (preferred external player, e.g. Vimu) */
     val uhdPlayer: String = "internal",
+    /** TV profile: largest picture height the TV shows (0 = read from HDMI automatically) */
+    val tvMaxHeight: Int = 0,
+    /** TV HDR: "auto" (from HDMI), "yes", "no" */
+    val tvHdr: String = "auto",
     // ---- parental control ----
     val parentalPin: String = "0000",
     val appLockEnabled: Boolean = false,
