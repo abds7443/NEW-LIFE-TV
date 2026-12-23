@@ -41,6 +41,13 @@ class MainActivity : FragmentActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        // device answer remembered apart from the settings: put it back if a backup restore removed it
+        runCatching {
+            val sp = getSharedPreferences("device_setup", MODE_PRIVATE)
+            val m = sp.getString("mode", null)
+            if (sp.getBoolean("done", false) && m != null && !ProfileStore.settings.value.setupDone)
+                ProfileStore.updateSettings { it.copy(deviceMode = m, setupDone = true) }
+        }
         // phone: the app's TV-style layout is used in landscape
         if (com.newlife.tv.player.DeviceProfile.mode(this, ProfileStore.settings.value) == com.newlife.tv.player.DeviceProfile.MOBILE)
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -96,7 +103,8 @@ fun AppRoot(vm: MainViewModel) {
             } else {
                 if (vm.updateDialog) UpdateDialog(vm)
                 val st by ProfileStore.settings.collectAsState()
-                if (!st.setupDone) DeviceSetupDialog()
+                // asked once per device: the answer is remembered even if the settings are restored from a backup
+                if (!st.setupDone && !deviceSetupRemembered(ctx)) DeviceSetupDialog()
                 CrashReportDialog()
                 when (val s = vm.screen) {
                     Screen.Profiles -> ProfilesScreen(vm)

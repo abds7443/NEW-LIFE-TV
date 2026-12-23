@@ -1341,7 +1341,8 @@ private fun BetterDialog(vm: MainViewModel) {
                 if (vm.betterSearching) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(22.dp)); Spacer(Modifier.width(10.dp))
-                        Text(L.t("جارٍ البحث في كل مجموعات الأفلام…", "Searching all movie groups…"))
+                        Text(if (vm.betterFor?.kind == ContentKind.LIVE) L.t("جارٍ البحث في كل مجموعات القنوات…", "Searching all channel groups…")
+                            else L.t("جارٍ البحث في كل المجموعات…", "Searching all groups…"))
                     }
                 } else if (list.isEmpty()) {
                     Text(L.t("لم أجد نسخة أخرى. جرّب البحث 🔍 بجزء من الاسم.", "No other version found. Try 🔍 Search with part of the name."))

@@ -825,13 +825,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val want = baseTitle(e.title)
                 if (want.length < 2) { betterChoices = null; toast = L.t("اسم الفيلم قصير جداً للبحث", "Title too short to search"); return@launch }
                 val key = "${e.kind}|${IptvProvider.ALL}"
-                val all = cache[key] ?: p.entries(e.kind, IptvProvider.ALL).also { cache[key] = it }
-                val cats = runCatching { p.categories(e.kind) }.getOrDefault(emptyList()).associate { it.id to it.title }
-                val found = all.filter { it.id != e.id && baseTitle(it.title) == want && visibleEntry(e.kind, it) }
-                    .sortedByDescending { qualityRank(it, cats[it.categoryId].orEmpty()) }
-                    .take(30)
+                // heavy work (a list of 100 000 names) off the screen thread, with a time limit:
+                // it froze the app before
+                val found = kotlinx.coroutines.withTimeout(60_000) {
+                    val all = cache[key] ?: p.entries(e.kind, IptvProvider.ALL).also { cache[key] = it }
+                    val cats = runCatching { p.categories(e.kind) }.getOrDefault(emptyList()).associate { it.id to it.title }
+                    withContext(Dispatchers.Default) {
+                        all.asSequence()
+                            .filter { it.id != e.id && it.title.length < 120 && baseTitle(it.title) == want && visibleEntry(e.kind, it) }
+                            .take(60).toList()
+                            .sortedByDescending { qualityRank(it, cats[it.categoryId].orEmpty()) }
+                            .take(30)
+                    }
+                }
                 betterChoices = found
-                if (found.isEmpty()) toast = L.t("لم أجد نسخة أخرى من هذا الفيلم", "No other version of this movie found")
+                if (found.isEmpty()) toast = L.t("لم أجد نسخة أخرى بنفس الاسم", "No other version with the same name found")
+            } catch (ex: kotlinx.coroutines.TimeoutCancellationException) {
+                betterChoices = null
+                toast = L.t("البحث استغرق وقتاً طويلاً — جرّب البحث 🔍 بالاسم", "Search took too long — try 🔍 Search by name")
             } catch (ex: CancellationException) {
                 throw ex
             } catch (ex: Exception) {

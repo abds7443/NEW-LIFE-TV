@@ -290,11 +290,21 @@ private fun DeviceSection(s: AppSettings, ctx: android.content.Context, update: 
 }
 
 /** First start: choose the device kind; the best settings are applied at once. */
+/** The device question was answered and "remember" was ticked (kept apart from the settings backup). */
+fun deviceSetupRemembered(ctx: android.content.Context): Boolean =
+    ctx.getSharedPreferences("device_setup", android.content.Context.MODE_PRIVATE).getBoolean("done", false)
+
 @Composable
 fun DeviceSetupDialog() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val P = com.newlife.tv.player.DeviceProfile
     val detected = remember { P.detect(ctx) }
+    var rememberChoice by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+    fun choose(m: String) {
+        ProfileStore.updateSettings { cur -> P.optimal(ctx, cur, m) }
+        ctx.getSharedPreferences("device_setup", android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean("done", rememberChoice).putString("mode", m).apply()
+    }
     AlertDialog(
         onDismissRequest = {},
         title = { Text(L.t("👋 أهلاً بك في NEW LIFE TV", "👋 Welcome to NEW LIFE TV")) },
@@ -310,9 +320,12 @@ fun DeviceSetupDialog() {
                     P.TV to L.t("📺 تلفزيون أندرويد — ريموت التلفزيون", "📺 Android TV — TV remote"),
                 ).forEach { (m, label) ->
                     NButton(label + if (m == detected) L.t("  ✓ مستحسن", "  ✓ recommended") else "", primary = m == detected,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        ProfileStore.updateSettings { cur -> P.optimal(ctx, cur, m) }
-                    }
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) { choose(m) }
+                }
+                Row(Modifier.padding(top = 8.dp).focusRing(RoundedCornerShape(8.dp)).tvClick { rememberChoice = !rememberChoice }.padding(6.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = rememberChoice, onCheckedChange = { rememberChoice = it })
+                    Text(L.t("تذكّر اختياري ولا تسألني مرة أخرى على هذا الجهاز", "Remember my choice and do not ask again on this device"))
                 }
             }
         },

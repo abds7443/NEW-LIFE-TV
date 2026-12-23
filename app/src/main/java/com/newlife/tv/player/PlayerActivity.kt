@@ -329,6 +329,10 @@ class PlayerActivity : ComponentActivity() {
         engineButton = add("VLC") { switchEngine() }
         add(L.t("📐 الإطار", "📐 Frame")) { frameDialog() }
         // black picture with sound on some boxes: the other player usually shows it
+        add(L.t("🧹 نسيان المشغل المحفوظ لهذه القناة", "🧹 Forget the saved player for this item")) {
+            req?.let { PlayMemory.forget(this, it) }
+            Toast.makeText(this, "✓", Toast.LENGTH_SHORT).show()
+        }
         add(L.t("🔄 تبديل المشغل", "🔄 Switch player")) {
             val r = req
             if (r != null) {
@@ -412,6 +416,11 @@ class PlayerActivity : ComponentActivity() {
     // ---------------------------------------------------------------- playback
     private fun preferredEngine(r: PlayRequest): String {
         val mode = ProfileStore.settings.value.playerEngine
+        when (PlayMemory.get(this, r)) {
+            ENGINE_VLC -> return ENGINE_VLC
+            ENGINE_EXO -> return ENGINE_EXO
+            PlayMemory.EXO_TUNNEL -> { useTunnel = true; return ENGINE_EXO }
+        }
         return when {
             // movies / episodes: VLC shows the picture of 4K / 8K files on boxes where ExoPlayer gives
             // sound only (Allwinner); ExoPlayer stays as the fallback. "ExoPlayer" chosen in the settings is kept.
@@ -435,6 +444,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startPlayback(r: PlayRequest, kind: String?) {
+        if (kind == null && !r.url.startsWith("http://127.0.0.1") && PlayMemory.get(this, r) == PlayMemory.EXTERNAL &&
+            ProfileStore.settings.value.externalPackage.isNotBlank()
+        ) {
+            Toast.makeText(this, L.t("هذه القناة تعمل في المشغل الخارجي — فتحها هناك", "This one works in the external player — opening it"), Toast.LENGTH_SHORT).show()
+            ExternalPlayer.open(this, r)
+            finish()
+            return
+        }
         // the previous VLC is still closing (it holds the video decoder): start once it is free
         val rel = releasing
         if (rel != null && rel.isAlive) {
@@ -517,6 +534,13 @@ class PlayerActivity : ComponentActivity() {
                 ready = false
                 onEngineError(L.t("الفيلم لا يتقدم (لا تصل بيانات)", "The movie does not move (no data)") + " (${eng.name})", false)
             }
+        }
+        // picture confirmed after a while: remember the player that works for this item
+        lifecycleScope.launch {
+            delay(12_000)
+            val r = req
+            if (r != null && engine === eng && eng.isPlaying() && eng.hasPicture() && tsReq == null)
+                PlayMemory.put(this@PlayerActivity, r, if (eng is ExoEngine && eng.tunneled) PlayMemory.EXO_TUNNEL else engineKind)
         }
         // sound but black screen (decoder gives no picture on this box): try the other player
         lifecycleScope.launch {
@@ -630,6 +654,7 @@ class PlayerActivity : ComponentActivity() {
         val pkg = ProfileStore.settings.value.externalPackage
         if (!externalTried && pkg.isNotBlank()) {
             externalTried = true
+            PlayMemory.put(this, r, PlayMemory.EXTERNAL)
             Toast.makeText(this, L.t("الصورة لا تظهر هنا — فتح القناة في المشغل الخارجي", "No picture here — opening in the external player"), Toast.LENGTH_LONG).show()
             engine?.release(); engine = null
             ExternalPlayer.open(this, r)
@@ -1690,6 +1715,10 @@ class PlayerActivity : ComponentActivity() {
             useController = false
             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
             keepScreenOn = true
+            // PlayerView puts a black cover on the video until the player reports the first frame.
+            // In the direct (tunneled) mode many boxes never report it -> picture plays under a
+            // black cover with sound only. A transparent cover shows the picture as soon as it exists.
+            setShutterBackgroundColor(Color.TRANSPARENT)
         }
         private var p: ExoPlayer? = null
         override val view: View get() = pv
@@ -1827,6 +1856,7 @@ class PlayerActivity : ComponentActivity() {
                 L.t("فاك الترميز: ", "Decoder: ") + decoderName.ifBlank { "-" } + "  •  " + L.t("صورة: ", "Picture: ") + (if (firstFrame) "✓" else "✖")
         }
         override fun hasPicture(): Boolean {
+            if (tunneled) return true   // not reported in tunneled mode on many boxes
             val pl = p ?: return true
             val hasVideo = pl.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
             return firstFrame || !hasVideo
