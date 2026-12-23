@@ -158,10 +158,26 @@ fun ReceiveDialog(vm: MainViewModel) {
     var url by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
     var received by remember { mutableStateOf(0) }
+    var lastResult by remember { mutableStateOf("") }
+    var lastText by remember { mutableStateOf("") }
     DisposableEffect(Unit) {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         url = com.newlife.tv.net.LinkReceiver.start { text ->
-            main.post { vm.quickAdd(text, "", L.t("من الموبايل", "From phone")); received++ }
+            // add on the main thread, wait for the result and send it back to the phone page
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var res = ""
+            main.post {
+                runCatching {
+                    vm.quickAdd(text, "", L.t("من الموبايل", "From phone"))
+                    res = vm.toast.orEmpty()
+                }.onFailure { res = L.t("خطأ: ", "Error: ") + it.message }
+                lastResult = res
+                lastText = text.lines().firstOrNull { it.isNotBlank() }.orEmpty().take(90)
+                received++
+                latch.countDown()
+            }
+            latch.await(8, java.util.concurrent.TimeUnit.SECONDS)
+            res
         }
         failed = url == null
         onDispose { com.newlife.tv.net.LinkReceiver.stop() }
@@ -188,8 +204,14 @@ fun ReceiveDialog(vm: MainViewModel) {
                     Text(url ?: "…", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.Gold)
                     Spacer(Modifier.height(8.dp))
                     Text(if (received == 0) L.t("⏳ بانتظار الإرسال من الموبايل…", "⏳ Waiting for the phone…")
-                        else L.t("✅ وصلت $received رسالة — السيرفرات أُضيفت", "✅ $received received — servers added"),
+                        else L.t("📩 وصلت $received رسالة", "📩 $received received"),
                         color = if (received == 0) Palette.Text2 else Palette.Accent)
+                    if (lastResult.isNotBlank()) {
+                        // the real outcome: added / already saved / not understood
+                        Text(lastResult, fontWeight = FontWeight.Bold,
+                            color = if (lastResult.contains("إضافة") || lastResult.contains("Added")) Palette.Accent else Palette.Gold)
+                        Text(lastText, fontSize = 11.sp, color = Palette.Text2)
+                    }
                     Text(L.t("يعمل فقط أثناء فتح هذه النافذة، وبرمز خاص لكل مرة.", "Works only while this window is open, with a new code each time."),
                         color = Palette.Text2, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
                 }

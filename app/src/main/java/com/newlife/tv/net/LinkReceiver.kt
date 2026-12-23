@@ -19,10 +19,13 @@ import kotlin.concurrent.thread
 object LinkReceiver {
     private var server: ServerSocket? = null
     @Volatile private var token = ""
-    @Volatile private var onText: ((String) -> Unit)? = null
+    @Volatile private var onText: ((String) -> String)? = null
 
-    /** Starts listening; returns the address to open on the phone (null when there is no network). */
-    fun start(onReceived: (String) -> Unit): String? {
+    /**
+     * Starts listening; returns the address to open on the phone (null when there is no network).
+     * [onReceived] gets the text and returns what happened (shown on the phone too).
+     */
+    fun start(onReceived: (String) -> String): String? {
         stop()
         val ip = localIp() ?: return null
         onText = onReceived
@@ -95,8 +98,8 @@ object LinkReceiver {
                 }
                 val text = buf.toString("UTF-8")
                 if (text.isBlank()) { reply("400 Bad Request", "text/plain", "empty"); return }
-                onText?.invoke(text)
-                reply("200 OK", "text/plain", "OK")
+                val result = runCatching { onText?.invoke(text) }.getOrNull().orEmpty()
+                reply("200 OK", "text/plain", result.ifBlank { "OK" })
             }
             else -> reply("405 Method Not Allowed", "text/plain", "")
         }
@@ -123,7 +126,7 @@ const s=document.getElementById('s');
 function send(x){ if(!x||!x.trim()){s.textContent='⚠ لا يوجد شيء للإرسال';return;}
  s.textContent='… جارٍ الإرسال';
  fetch(location.pathname,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:x})
- .then(r=>{s.textContent=r.ok?'✅ وصل إلى الجهاز — انظر إلى الشاشة':(r.status==404||r.status==503?'❌ نافذة الاستقبال مغلقة أو تغيّر الرمز — افتح «استقبال من الموبايل» في الجهاز وامسح الرمز من جديد':'❌ خطأ '+r.status)})
+ .then(r=>r.text().then(m=>({r,m}))).then(({r,m})=>{s.textContent=r.ok?('✅ وصل إلى الجهاز: '+m):(r.status==404||r.status==503?'❌ نافذة الاستقبال مغلقة أو تغيّر الرمز — افتح «استقبال من الموبايل» في الجهاز وامسح الرمز من جديد':'❌ خطأ '+r.status)})
  .catch(()=>{s.textContent='❌ تعذر الاتصال — تأكد أن الهاتف على نفس شبكة الواي فاي وأن نافذة الاستقبال مفتوحة'});}
 document.getElementById('f').onchange=e=>{const f=e.target.files[0];if(!f)return;
  const r=new FileReader();r.onload=()=>send(r.result);r.readAsText(f);};
