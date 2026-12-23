@@ -467,6 +467,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         com.newlife.tv.ui.PreviewRegistry.stopAll()
+        if (!r.url.startsWith("http://127.0.0.1")) Session.lastPlay = r
         // 4K / 8K named channels and movies: switch the box output before the picture arrives
         if (Regex("(?i)(\\b(4k|8k|uhd|2160p?|3840p?|4320p?|8192p?)\\b)").containsMatchIn(r.title + " " + (entry?.title ?: ""))) matchDisplay(3840, 2160)
         if (altList == null) altList = com.newlife.tv.net.Alternates.get(r.url)

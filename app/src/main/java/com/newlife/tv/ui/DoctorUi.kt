@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -188,6 +189,38 @@ fun DoctorScreen(vm: MainViewModel) {
     fun runCheck() { scope.launch { busy = true; checks = Doctor.checkup(ctx); busy = false } }
     var movieLines by remember { mutableStateOf<List<com.newlife.tv.net.MovieTest.Line>>(emptyList()) }
     var movieBusy by remember { mutableStateOf(false) }
+    var chLines by remember { mutableStateOf<List<com.newlife.tv.player.ChannelTest.Line>>(emptyList()) }
+    var chBusy by remember { mutableStateOf(false) }
+    var chSurface by remember { mutableStateOf<android.view.SurfaceView?>(null) }
+    fun runChannelTest() {
+        val r = Session.lastPlay ?: run { vm.toast = L.t("افتح القناة التي لا تظهر صورتها أولاً، ثم ارجع هنا", "Open the channel with the black picture first, then come back"); return }
+        if (chBusy) return
+        chBusy = true; chLines = emptyList()
+        scope.launch {
+            val add: (com.newlife.tv.player.ChannelTest.Line) -> Unit = { chLines = chLines + it }
+            val T = com.newlife.tv.player.ChannelTest
+            try {
+                add(T.Line(null, "📡 " + r.title.take(60)))
+                add(T.Line(null, ErrorLog.hideSecrets(r.url).substringAfter("://").take(90)))
+                add(T.Line(null, L.t("— ١) ماذا يرسل السيرفر —", "— 1) What the server sends —")))
+                T.analyze(r, add)
+                kotlinx.coroutines.delay(2500)
+                add(T.Line(null, L.t("— ٢) تشغيل حقيقي بمشغل البرنامج (الصورة الصغيرة) —", "— 2) Real playback with the app's player (small picture) —")))
+                var ok = T.play(ctx, r, chSurface, false, add)
+                if (!ok) {
+                    kotlinx.coroutines.delay(2500)
+                    add(T.Line(null, L.t("— ٣) نفس التشغيل بالمسار المباشر للصورة —", "— 3) Same with the direct video path —")))
+                    ok = T.play(ctx, r, chSurface, true, add)
+                }
+                add(T.Line(null, L.t("— الخلاصة —", "— Verdict —")))
+                add(T.Line(ok, verdict(chLines, ok)))
+                ErrorLog.log("player", "Channel test: " + r.title, chLines.joinToString("\n") { it.text })
+            } catch (e: Exception) {
+                add(T.Line(false, "✖ " + (e.message ?: e.javaClass.simpleName)))
+            }
+            chBusy = false
+        }
+    }
     var testedReq by remember { mutableStateOf<Pair<com.newlife.tv.data.PlayRequest, com.newlife.tv.data.MediaEntry>?>(null) }
     fun runMovieTest() {
         if (movieBusy) return
@@ -222,6 +255,7 @@ fun DoctorScreen(vm: MainViewModel) {
                 runCatching { ctx.startActivity(Intent.createChooser(send, "Doctor report")) }
             }
             NButton(L.t("🗑 مسح السجل", "🗑 Clear log"), danger = true) { ErrorLog.clear(); done = emptyList() }
+            NButton(if (chBusy) L.t("⏳ جارٍ فحص القناة…", "⏳ Testing channel…") else L.t("📡 فحص آخر قناة", "📡 Channel test"), primary = true) { runChannelTest() }
             NButton(if (movieBusy) L.t("⏳ جارٍ فحص الأفلام…", "⏳ Testing movies…") else L.t("🎬 فحص الأفلام", "🎬 Movie test"), primary = true) { runMovieTest() }
             val tr = testedReq
             if (!movieBusy && tr != null) {
@@ -234,6 +268,21 @@ fun DoctorScreen(vm: MainViewModel) {
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             item {
+                if (chLines.isNotEmpty() || chBusy) {
+                    Text(L.t("📡 فحص القناة (صوّر هذه الشاشة)", "📡 Channel test (take a photo of this)"), fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+                    if (chBusy) {
+                        // small real picture: shows what the app's player really draws
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { c -> android.view.SurfaceView(c).also { chSurface = it } },
+                            modifier = Modifier.padding(vertical = 4.dp).size(320.dp, 180.dp).background(androidx.compose.ui.graphics.Color.Black),
+                        )
+                    }
+                    chLines.forEach { l ->
+                        Text(l.text, fontSize = 13.sp, color = when (l.ok) { true -> Palette.Accent; false -> Palette.Danger; null -> Color0 })
+                    }
+                    if (chBusy) CircularProgressIndicator(Modifier.padding(6.dp))
+                }
                 if (movieLines.isNotEmpty() || movieBusy) {
                     Text(L.t("🎬 فحص الأفلام (صوّر هذه الشاشة)", "🎬 Movie test (take a photo of this)"), fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
@@ -344,4 +393,26 @@ private suspend fun movieTest(ctx: android.content.Context, add: (Boolean, Strin
         }
     }
     add(true, L.t("انتهى الفحص ✓", "Test finished ✓"))
+}
+
+
+/** Plain-words reason from the channel test lines. */
+private fun verdict(lines: List<com.newlife.tv.player.ChannelTest.Line>, ok: Boolean): String {
+    val all = lines.joinToString("\n") { it.text }
+    return when {
+        ok -> L.t("✅ مشغل البرنامج يعرض هذه القناة. إذا كانت سوداء في المشاهدة: اضغط OK ← 🧹 نسيان المشغل المحفوظ ثم افتحها من جديد.",
+            "✅ The app's player shows this channel. If it is black when watching: OK → 🧹 Forget saved player, then open it again.")
+        "مشفّر" in all || "scrambled" in all -> L.t("السبب: البث مشفّر من المصدر.", "Reason: the stream is scrambled at the source.")
+        "AVS" in all || "VVC" in all || "VC-1" in all -> L.t("السبب: الصورة بترميز (AVS / VVC / VC-1) لا يملك معالج الجهاز فاكاً له. برامج أخرى تفكّه برمجياً بمكتبة FFmpeg.",
+            "Reason: the picture codec (AVS / VVC / VC-1) has no decoder in the box chip. Other apps decode it in software with FFmpeg.")
+        "لا يدعمه" in all || "does NOT support" in all -> L.t("السبب: ترميز الصورة غير مدعوم في معالج الجهاز؛ يحتاج فك ترميز برمجي (FFmpeg).",
+            "Reason: the picture codec is not supported by the box chip; it needs software decoding (FFmpeg).")
+        "أكبر من قدرة" in all || "exceeds" in all -> L.t("السبب: الصورة أكبر من قدرة معالج الجهاز (دقة / إطارات / 10bit).",
+            "Reason: the picture is beyond the box chip (resolution / frame rate / 10-bit).")
+        "Decoder error" in all || "خطأ فاك" in all || "DECODER" in all -> L.t("السبب: فاك الترميز في الجهاز رفض هذه الصورة (غالباً إعدادات ترميز غير معتادة).",
+            "Reason: the box decoder refused this picture (unusual encoder settings).")
+        "Frames drawn: 0" in all || "إطارات مرسومة: 0" in all -> L.t("السبب: فاك الترميز يعمل لكن لا يُخرج صوراً — غالباً ترميز متداخل (interlaced) أو إعدادات غير مدعومة.",
+            "Reason: the decoder runs but outputs no picture — often interlaced or unsupported settings.")
+        else -> L.t("لم يتحدد السبب بدقة — أرسل صورة هذه الشاشة.", "Cause not clear — send a photo of this screen.")
+    }
 }

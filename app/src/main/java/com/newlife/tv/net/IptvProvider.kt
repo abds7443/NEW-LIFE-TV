@@ -65,6 +65,8 @@ object Session {
     @Volatile var multiSource: List<MediaEntry> = emptyList()
     /** Movie the player could not show (too big for this device): the home screen looks for another version. */
     @Volatile var findBetterFor: MediaEntry? = null
+    /** Last channel / movie opened in the player (for the Doctor "channel test"). */
+    @Volatile var lastPlay: com.newlife.tv.data.PlayRequest? = null
 }
 
 /**
