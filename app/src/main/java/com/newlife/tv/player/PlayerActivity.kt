@@ -400,6 +400,7 @@ class PlayerActivity : ComponentActivity() {
             ?: entry?.takeIf { it.kind != ContentKind.LIVE }?.let { e -> realOwner(e)?.let { (pid, inner) -> WatchItem(pid, inner) } }
         tooBigShown = false
         useTunnel = false; externalTried = false; beyondShown = false; hlsDowngradeTried = false
+        chainDone = false; extQueue = null; extTried.clear()
         resumed = false; speed = 1f; audioDelayMs = 0; subDelayMs = 0
         prefetched.clear()
         failTried.clear()
@@ -444,13 +445,15 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startPlayback(r: PlayRequest, kind: String?) {
-        if (kind == null && !r.url.startsWith("http://127.0.0.1") && PlayMemory.get(this, r) == PlayMemory.EXTERNAL &&
-            ProfileStore.settings.value.externalPackage.isNotBlank()
-        ) {
-            Toast.makeText(this, L.t("هذه القناة تعمل في المشغل الخارجي — فتحها هناك", "This one works in the external player — opening it"), Toast.LENGTH_SHORT).show()
-            ExternalPlayer.open(this, r)
-            finish()
-            return
+        val mem = if (kind == null && !r.url.startsWith("http://127.0.0.1")) PlayMemory.get(this, r) else null
+        if (mem != null && mem.startsWith(PlayMemory.EXTERNAL + ":")) {
+            val pkg = mem.substringAfter(':')
+            if (ExternalPlayer.isInstalled(this, pkg)) {
+                Toast.makeText(this, L.t("تعمل في ", "Works in ") + ExternalPlayer.label(pkg) + L.t(" — فتحها هناك", " — opening it"), Toast.LENGTH_SHORT).show()
+                runCatching { startActivity(ExternalPlayer.intentFor(r, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                finish()
+                return
+            }
         }
         // the previous VLC is still closing (it holds the video decoder): start once it is free
         val rel = releasing
@@ -651,17 +654,8 @@ class PlayerActivity : ComponentActivity() {
             retryLater { startPlayback(r, other) }
             return
         }
-        val pkg = ProfileStore.settings.value.externalPackage
-        if (!externalTried && pkg.isNotBlank()) {
-            externalTried = true
-            PlayMemory.put(this, r, PlayMemory.EXTERNAL)
-            Toast.makeText(this, L.t("الصورة لا تظهر هنا — فتح القناة في المشغل الخارجي", "No picture here — opening in the external player"), Toast.LENGTH_LONG).show()
-            engine?.release(); engine = null
-            ExternalPlayer.open(this, r)
-            finish()
-            return
-        }
-        onEngineError(L.t("صوت بدون صورة", "Sound but no picture") + " (${eng.name})", true)
+        externalTried = true
+        startExternalChain(L.t("صوت بدون صورة", "Sound but no picture"))
     }
 
     /**
@@ -689,6 +683,85 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private var beyondShown = false
+
+    // ================================================================ automatic external players
+    // the result itself is not used (some players answer at once); the return to this screen is
+    private val extResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+    private var extLeft = false
+    private var extQueue: ArrayDeque<String>? = null
+    private var extCurrent = ""
+    private var extStart = 0L
+    private val extTried = ArrayList<String>()
+    private var chainReason = ""
+    private var chainDone = false
+
+    /**
+     * The app's players (ExoPlayer, direct mode, VLC) did not show this item: try every installed
+     * external player one after the other (Vimu, Just Player, Nova, VLC app, mpv, MX). A player
+     * that is closed again within 25 s is taken as "did not work" and the next one opens; one
+     * that was watched longer is remembered for this item. If none works: not suitable for this device.
+     */
+    private fun startExternalChain(reason: String) {
+        if (chainDone) { notSuitable(reason); return }
+        chainDone = true
+        chainReason = reason
+        val pref = ProfileStore.settings.value.externalPackage
+        val list = (listOf(pref) + ExternalPlayer.CHAIN).filter { it.isNotBlank() && ExternalPlayer.isInstalled(this, it) }.distinct()
+        if (list.isEmpty()) { notSuitable(reason); return }
+        engine?.release(); engine = null
+        container.removeAllViews()
+        spinner.visibility = View.GONE
+        extQueue = ArrayDeque(list)
+        nextExternal()
+    }
+
+    private fun nextExternal() {
+        val q = extQueue ?: return
+        val r = req ?: return
+        val pkg = q.removeFirstOrNull()
+        if (pkg == null) { extQueue = null; notSuitable(chainReason); return }
+        extCurrent = pkg
+        extTried += ExternalPlayer.label(pkg)
+        Toast.makeText(this, L.t("تجربة المشغل: ", "Trying player: ") + ExternalPlayer.label(pkg) +
+            L.t("  — إذا لم تظهر الصورة اضغط رجوع", "  — if no picture, press Back"), Toast.LENGTH_LONG).show()
+        extStart = System.currentTimeMillis()
+        extLeft = false
+        try { extResult.launch(ExternalPlayer.intentFor(r, pkg)) } catch (_: Exception) { nextExternal() }
+    }
+
+    /** Back on this screen after an external player (called from onStart). */
+    private fun onExternalReturned() {
+        if (extQueue == null || !extLeft) return
+        extLeft = false
+        val watched = System.currentTimeMillis() - extStart
+        val r = req
+        if (watched >= 25_000 && r != null) {
+            // it was watched: this player works for this item
+            PlayMemory.put(this, r, PlayMemory.EXTERNAL + ":" + extCurrent)
+            extQueue = null
+            finish()
+            return
+        }
+        nextExternal()
+    }
+
+    /** Every player was tried: the item does not suit this device. */
+    private fun notSuitable(reason: String) {
+        if (isFinishing) return
+        val r = req
+        val tried = (listOf("ExoPlayer", "ExoPlayer (direct)", "VLC") + extTried).distinct()
+        com.newlife.tv.data.ErrorLog.log("player", L.t("غير مناسب لمواصفات الجهاز: ", "Not suitable for this device: ") + (r?.title ?: ""),
+            reason + "\n" + tried.joinToString(", "))
+        val e = entry
+        val b = AlertDialog.Builder(this)
+            .setTitle(L.t("⚠ غير مناسب لمواصفات جهازك", "⚠ Not suitable for your device"))
+            .setMessage(L.t(
+                "جُرّبت كل المشغلات المتاحة ولم تظهر الصورة:\n${tried.joinToString(" • ")}\n\nالسبب: $reason\n\nأقصى ما يعرضه جهازك وتلفزيونك: ${DeviceCaps.bestHeight(this)}p.\nاختر نسخة أخرى من نفس القناة أو الفيلم (FHD / HD).",
+                "All available players were tried, no picture:\n${tried.joinToString(" • ")}\n\nReason: $reason\n\nYour box + TV show up to ${DeviceCaps.bestHeight(this)}p.\nPick another version (FHD / HD)."))
+            .setNegativeButton(L.t("رجوع", "Back")) { _, _ -> finish() }
+        if (e != null) b.setPositiveButton(L.t("🔍 نسخ أخرى", "🔍 Other versions")) { _, _ -> Session.findBetterFor = e; finish() }
+        runCatching { b.show().getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus() }
+    }
 
     private var hlsDowngradeTried = false
     private var isMobile = false
@@ -968,6 +1041,9 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         if (isLive && tryBackupServer()) return
+        if ((containerIssue || msg.contains("DECOD", true) || msg.contains("FORMAT", true)) && !chainDone) {
+            startExternalChain(msg.lines().first()); return
+        }
         showErrorDialog(msg, manual = false)
     }
 
@@ -1690,10 +1766,13 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (ready) engine?.setPlaying(true)
+        // back from an external player tried automatically
+        if (extQueue != null) window.decorView.post { onExternalReturned() }
     }
 
     override fun onStop() {
         super.onStop()
+        if (extQueue != null) extLeft = true
         saveWatch()
         if (!inPip()) engine?.setPlaying(false)
     }
@@ -2059,6 +2138,7 @@ object ExternalPlayer {
     val KNOWN = listOf(
         "" to "Ask / اسأل كل مرة",
         "org.videolan.vlc" to "VLC",
+        "net.gtvbox.videoplayer" to "Vimu Media Player",
         "com.mxtech.videoplayer.ad" to "MX Player",
         "com.mxtech.videoplayer.pro" to "MX Player Pro",
         "com.brouken.player" to "Just Player",
@@ -2088,6 +2168,30 @@ object ExternalPlayer {
         val missing = KNOWN.filter { k -> k.first.isNotEmpty() && found.none { it.first == k.first } }
             .map { it.first to (it.second + " " + L.t("(غير مثبت)", "(not installed)")) }
         return known + others + missing
+    }
+
+    /** Order tried automatically when the app's own players show nothing. */
+    val CHAIN = listOf("net.gtvbox.videoplayer", "com.brouken.player", "org.courville.nova", "org.videolan.vlc",
+        "is.xyz.mpv", "com.mxtech.videoplayer.ad", "com.mxtech.videoplayer.pro")
+
+    fun isInstalled(ctx: Context, pkg: String): Boolean =
+        runCatching { ctx.packageManager.getLaunchIntentForPackage(pkg) != null || ctx.packageManager.getPackageInfo(pkg, 0) != null }.getOrDefault(false)
+
+    fun label(pkg: String): String = KNOWN.firstOrNull { it.first == pkg }?.second ?: pkg
+
+    /** Link for one given player (no new task: the app sees when it comes back). */
+    fun intentFor(req: PlayRequest, pkg: String): Intent {
+        val ua = req.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }
+        val headers = ArrayList<String>().apply {
+            add("User-Agent"); add(ua)
+            req.headers.forEach { (k, v) -> add(k); add(v) }
+        }
+        return Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(req.url), "video/*")
+            .putExtra("title", req.title)
+            .putExtra("headers", headers.toTypedArray())
+            .putExtra("http-user-agent", ua)
+            .putExtra("return_result", true)
+            .setPackage(pkg)
     }
 
     fun open(ctx: Context, req: PlayRequest) {

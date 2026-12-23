@@ -27,6 +27,10 @@
         <package android:name="org.videolan.vlc" />
         <package android:name="com.mxtech.videoplayer.ad" />
         <package android:name="com.mxtech.videoplayer.pro" />
+        <package android:name="net.gtvbox.videoplayer" />
+        <package android:name="com.brouken.player" />
+        <package android:name="org.courville.nova" />
+        <package android:name="is.xyz.mpv" />
     </queries>
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
