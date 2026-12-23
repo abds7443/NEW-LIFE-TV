@@ -212,7 +212,7 @@ object ChannelTest {
                     val f = g.getTrackFormat(i)
                     val sup = when (g.getTrackSupport(i)) {
                         C.FORMAT_HANDLED -> "✓"
-                        C.FORMAT_EXCEEDS_CAPABILITIES -> L.t("✖ أكبر من قدرة الجهاز", "✖ exceeds device capability")
+                        C.FORMAT_EXCEEDS_CAPABILITIES -> L.t("⚠ غير مُعلن في قدرات الجهاز (يُجرَّب)", "⚠ not listed by the device (tried anyway)")
                         C.FORMAT_UNSUPPORTED_SUBTYPE -> L.t("✖ نوع فرعي غير مدعوم", "✖ unsupported sub-type")
                         C.FORMAT_UNSUPPORTED_TYPE -> L.t("✖ نوع غير مدعوم", "✖ unsupported type")
                         else -> "?"
@@ -221,7 +221,7 @@ object ChannelTest {
                     val txt = if (g.type == C.TRACK_TYPE_VIDEO)
                         "🎞 ${f.sampleMimeType} ${f.codecs ?: ""} ${f.width}x${f.height}${if (f.frameRate > 0) " ${f.frameRate.toInt()}fps" else ""}$color  $sup"
                     else "🔊 ${f.sampleMimeType} ${f.codecs ?: ""} ${if (f.channelCount > 0) "${f.channelCount}ch" else ""}  $sup"
-                    out(Line(g.isTrackSupported(i), "    $txt"))
+                    out(Line(if (g.getTrackSupport(i) == C.FORMAT_EXCEEDS_CAPABILITIES) null else g.isTrackSupported(i), "    $txt"))
                 }
             }
             if (decoder.isNotBlank()) out(Line(null, L.t("    فاك الترميز: ", "    Decoder: ") + decoder))

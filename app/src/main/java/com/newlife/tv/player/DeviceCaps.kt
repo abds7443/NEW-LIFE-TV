@@ -72,7 +72,7 @@ object DeviceCaps {
             append(if (best.hw) "✅ " else "⚠ ").append(name).append(": ")
                 .append(if (best.hw) "HW " else "SW ").append("${best.maxW}×${best.maxH}")
                 .append(if (best.fps4k > 0) " • 4K≤${best.fps4k}fps" else " • 4K ✖")
-                .append(if (mime == "video/hevc" || mime == "video/x-vnd.on2.vp9") (if (best.tenBit) " • 10bit ✓" else " • 10bit ✖") else "")
+                .append(if (mime == "video/hevc" || mime == "video/x-vnd.on2.vp9") (if (best.tenBit) " • 10bit ✓" else " • 10bit ? (not listed)") else "")
                 .append("  (${best.name})\n")
         }
     }.trimEnd()
@@ -88,9 +88,10 @@ object DeviceCaps {
         if (mime.equals("video/dolby-vision", true) && decoders().none { it.mime == "video/dolby-vision" })
             return "Dolby Vision ✖"
         if (ds.isEmpty()) return label(mime) + ": " + "no hardware decoder"
+        // Only the picture size is trusted. Boxes like Allwinner H618 do NOT list 10-bit (Main10)
+        // or 50/60 fps 4K in their capabilities but decode them fine (channel test: HEVC Main10 4K
+        // HDR10 drawn on screen). Judging by those lists made the app refuse channels that MyTV plays.
         if (ds.none { it.maxW >= w && it.maxH >= h || it.maxW >= h && it.maxH >= w }) return "${w}×${h} > ${ds.maxOf { it.maxW }}×${ds.maxOf { it.maxH }}"
-        if (w >= 3800 && fps > 1 && ds.maxOf { it.fps4k } in 1 until (fps.toInt() - 1)) return "4K ${fps.toInt()}fps > ${ds.maxOf { it.fps4k }}fps"
-        if (tenBit && ds.none { it.tenBit }) return "10-bit ✖"
         return ""
     }
 

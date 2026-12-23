@@ -45,6 +45,11 @@ class MainActivity : FragmentActivity() {
         // corner on Allwinner boxes -> turned off for everybody once (can be turned on again)
         runCatching {
             val mg = getSharedPreferences("migrations", MODE_PRIVATE)
+            if (!mg.getBoolean("hevc10_v2", false)) {
+                // saved players were chosen while the app refused 10-bit HEVC: start clean
+                getSharedPreferences("play_memory", MODE_PRIVATE).edit().clear().apply()
+                mg.edit().putBoolean("hevc10_v2", true).apply()
+            }
             if (!mg.getBoolean("uhd_safe_v1", false)) {
                 ProfileStore.updateSettings { it.copy(tunnelUhd = false, autoFrameRate = false) }
                 getSharedPreferences("play_memory", MODE_PRIVATE).edit().clear().apply()

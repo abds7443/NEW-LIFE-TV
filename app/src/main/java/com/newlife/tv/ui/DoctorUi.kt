@@ -408,6 +408,9 @@ private fun verdict(lines: List<com.newlife.tv.player.ChannelTest.Line>, ok: Boo
             "Reason: the picture codec (AVS / VVC / VC-1) has no decoder in the box chip. Other apps decode it in software with FFmpeg.")
         "لا يدعمه" in all || "does NOT support" in all -> L.t("السبب: ترميز الصورة غير مدعوم في معالج الجهاز؛ يحتاج فك ترميز برمجي (FFmpeg).",
             "Reason: the picture codec is not supported by the box chip; it needs software decoding (FFmpeg).")
+        "Frames drawn" in all && !all.contains("Frames drawn: 0") || "إطارات مرسومة" in all && !all.contains("إطارات مرسومة: 0") ->
+            L.t("✅ الصورة تُفكّ وتُرسم (الإطارات المرسومة أكثر من صفر). إذا كانت سوداء في المشاهدة فالسبب في طريقة العرض لا في الجهاز — أرسل الصورة.",
+                "✅ The picture is decoded and drawn (frames drawn > 0). If it is black when watching, the cause is the display path, not the device — send the photo.")
         "أكبر من قدرة" in all || "exceeds" in all -> L.t("السبب: الصورة أكبر من قدرة معالج الجهاز (دقة / إطارات / 10bit).",
             "Reason: the picture is beyond the box chip (resolution / frame rate / 10-bit).")
         "Decoder error" in all || "خطأ فاك" in all || "DECODER" in all -> L.t("السبب: فاك الترميز في الجهاز رفض هذه الصورة (غالباً إعدادات ترميز غير معتادة).",

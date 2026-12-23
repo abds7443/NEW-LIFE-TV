@@ -854,7 +854,9 @@ class PlayerActivity : ComponentActivity() {
         val r = req ?: return
         com.newlife.tv.data.ErrorLog.log("player", L.t("البث أكبر من قدرة الجهاز: ", "Stream beyond device: ") + why, r.title)
         val ts = r.url.substringBefore('?')
-        if (!hlsDowngradeTried && isLive && "/live/" in ts && ts.endsWith(".ts")) {
+        // switching a working .ts channel to .m3u8 broke it (the server answers 407 / a bad list
+        // for m3u8): never change the link by itself any more
+        if (false && !hlsDowngradeTried && isLive && "/live/" in ts && ts.endsWith(".ts")) {
             hlsDowngradeTried = true
             showOsd(L.t("⚙ البث أكبر من قدرة الجهاز — طلب جودة مناسبة من السيرفر…", "⚙ Too big for this box — asking the server for a fitting quality…"))
             val hls = r.copy(url = r.url.replace(Regex("\\.ts(\\?|$)"), ".m3u8$1"))
