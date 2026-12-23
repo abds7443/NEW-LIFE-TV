@@ -250,6 +250,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun buildUi() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        rootView = root
         container = FrameLayout(this)
         root.addView(container, FrameLayout.LayoutParams(-1, -1))
         // picture size chosen last time (e.g. 95% for TVs that cut the edges)
@@ -399,6 +400,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun newSession() {
+        stopTimeshift()
         retries = 0; forceHls = false; uaSearched = false; tried.clear(); altIndex = 0; altList = null
         errorDialog?.dismiss(); errorDialog = null
     }
@@ -639,6 +641,8 @@ class PlayerActivity : ComponentActivity() {
      * 2 minutes the normal error handling takes over.
      */
     private fun liveEnded() {
+        // saved (timeshift) playback reached the end of what was saved: back to live
+        if (tsReq != null) { goLive(); return }
         val r = req ?: return
         val now = System.currentTimeMillis()
         liveEnds.removeAll { now - it > 120_000 }
@@ -943,9 +947,121 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun togglePlay() {
+        // live channel, first pause: start saving the channel (timeshift)
+        if (tsReq == null && canTimeshift() && engine?.isPlaying() == true) { startTimeshift(); return }
+        if (tsReq != null && tsWaiting) { resumeTimeshift(tsResumeOffset); return }
         val e = engine ?: return
         e.setPlaying(!e.isPlaying())
         playButton?.text = if (e.isPlaying()) "❚❚" else "▶"
+        if (tsReq != null && !e.isPlaying()) showOsd(L.t("⏸ متوقف — البث يُحفظ، اضغط ▶ للمتابعة", "⏸ Paused — the channel is being saved, press ▶ to continue"))
+    }
+
+    // ================================================================ timeshift (pause live TV)
+    /** The live channel being saved (null = normal live). */
+    private var tsReq: PlayRequest? = null
+    /** Paused before any saved playback started. */
+    private var tsWaiting = false
+    private var tsResumeOffset = 0L
+    /** Byte where the current saved playback started. */
+    private var tsPlayOffset = 0L
+    private var tsLabel: TextView? = null
+    private lateinit var rootView: FrameLayout
+    private var tsJob: Job? = null
+
+    private fun canTimeshift(): Boolean {
+        val r = req ?: return false
+        val st = ProfileStore.settings.value
+        return st.timeshift && isLive && entry?.kind == ContentKind.LIVE && r.url.startsWith("http") &&
+            !r.url.substringBefore('?').endsWith(".m3u8", true) && !r.url.contains("m3u8", true) && r.drmLicense.isBlank()
+    }
+
+    private fun startTimeshift() {
+        val r = req ?: return
+        // one connection only: close the player's connection, then save the channel
+        engine?.release(); engine = null
+        container.removeAllViews()
+        val ok = Timeshift.start(this, r.url, r.userAgent.ifBlank { DeviceIdentity.DEFAULT_PLAYER_UA }, r.headers,
+            ProfileStore.settings.value.timeshiftMinutes)
+        if (!ok) {
+            Toast.makeText(this, L.t("لا توجد مساحة كافية لحفظ البث — إيقاف عادي", "Not enough space to save — normal pause"), Toast.LENGTH_SHORT).show()
+            startPlayback(r, engineKind); return
+        }
+        tsReq = r
+        tsWaiting = true
+        tsResumeOffset = 0
+        playButton?.text = "▶"
+        spinner.visibility = View.GONE
+        showOsd(L.t("⏸ متوقف — يتم حفظ القناة، اضغط ▶ للمتابعة من نفس اللحظة", "⏸ Paused — saving the channel, press ▶ to continue from here"))
+        startTsLabel()
+    }
+
+    private fun resumeTimeshift(offset: Long) {
+        val orig = tsReq ?: return
+        tsWaiting = false
+        tsPlayOffset = offset.coerceIn(0, maxOf(0, Timeshift.downloaded - 188))
+        val local = orig.copy(url = Timeshift.localUrl(tsPlayOffset), headers = emptyMap())
+        startPlayback(local, ENGINE_EXO)
+        playButton?.text = "❚❚"
+    }
+
+    /** Where the picture is now, in saved bytes. */
+    private fun tsCurrentByte(): Long {
+        if (tsWaiting) return tsResumeOffset
+        val bps = Timeshift.bytesPerSec()
+        return tsPlayOffset + ((engine?.position() ?: 0L) / 1000.0 * bps).toLong()
+    }
+
+    /** Seconds behind live. */
+    private fun tsDelaySec(): Long {
+        val bps = Timeshift.bytesPerSec()
+        if (bps <= 0) return Timeshift.savedSeconds()
+        return ((Timeshift.downloaded - tsCurrentByte()) / bps).toLong().coerceAtLeast(0)
+    }
+
+    private fun tsSeek(seconds: Int) {
+        if (tsReq == null) return
+        val bps = Timeshift.bytesPerSec()
+        if (bps <= 0) return
+        val target = (tsCurrentByte() + seconds * bps).toLong()
+        if (target >= Timeshift.downloaded - (3 * bps).toLong()) { goLive(); return }
+        showOsd(if (seconds < 0) "⏪ ${-seconds}s" else "⏩ ${seconds}s")
+        if (tsWaiting) { tsResumeOffset = target.coerceAtLeast(0); return }
+        resumeTimeshift(target)
+    }
+
+    /** Back to the live picture: stop saving and play the channel normally. */
+    private fun goLive() {
+        val orig = tsReq ?: return
+        stopTimeshift()
+        showOsd(L.t("🔴 مباشر", "🔴 Live"))
+        startPlayback(orig, engineKind)
+        playButton?.text = "❚❚"
+    }
+
+    private fun stopTimeshift() {
+        tsJob?.cancel(); tsJob = null
+        tsLabel?.visibility = View.GONE
+        if (tsReq != null || Timeshift.active) Timeshift.stop()
+        tsReq = null; tsWaiting = false
+    }
+
+    private fun startTsLabel() {
+        val lbl = tsLabel ?: TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt()); textSize = 14f
+            setBackgroundColor(0xAAB71C1C.toInt()); setPadding(dp(10), dp(4), dp(10), dp(4))
+        }.also { tsLabel = it; rootView.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = dp(8); marginStart = dp(8) }) }
+        lbl.visibility = View.VISIBLE
+        tsJob?.cancel()
+        tsJob = lifecycleScope.launch {
+            while (isActive && tsReq != null) {
+                val d = tsDelaySec()
+                lbl.text = (if (tsWaiting || engine?.isPlaying() == false) "⏸ " else "⏪ ") +
+                    L.t("متأخر عن المباشر ", "Behind live ") + fmt(d * 1000) +
+                    (if (Timeshift.limitReached) L.t("  •  امتلأت مدة الحفظ", "  •  save limit reached") else "") +
+                    L.t("   ◄ ► ٣٠ ث  •  🔵 مباشر", "   ◄ ► 30s  •  🔵 live")
+                delay(1000)
+            }
+        }
     }
 
     private fun fmt(ms: Long): String {
@@ -1120,6 +1236,14 @@ class PlayerActivity : ComponentActivity() {
                 return super.dispatchKeyEvent(event)
             }
             val live = entry?.kind == ContentKind.LIVE && isLive
+            if (tsReq != null) when (key) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { tsSeek(-30); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { tsSeek(+30); return true }
+                KeyEvent.KEYCODE_PROG_BLUE, KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_LAST_CHANNEL -> { goLive(); return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (engine?.isPlaying() == true || tsWaiting.not()) togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { if (tsWaiting || engine?.isPlaying() == false) togglePlay(); return true }
+            }
+            if (tsReq == null && live && key == KeyEvent.KEYCODE_MEDIA_PAUSE && engine?.isPlaying() == true) { togglePlay(); return true }
             when (key) {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> if (live) { zap(+1); return true }
                 KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> if (live) { zap(-1); return true }
@@ -1171,6 +1295,14 @@ class PlayerActivity : ComponentActivity() {
         val actions = ArrayList<() -> Unit>()
         fun opt(label: String, action: () -> Unit) { labels += label; actions += action }
         if (!isLive) opt(L.t("⏩ سرعة التشغيل", "⏩ Playback speed") + " (${speed}x)") { speedDialog() }
+        if (tsReq != null) {
+            opt(L.t("🔴 العودة إلى البث المباشر", "🔴 Back to live")) { goLive() }
+            opt(L.t("⏪ رجوع ٥ دقائق", "⏪ Back 5 minutes")) { tsSeek(-300) }
+            opt(L.t("⏪ رجوع ٣٠ ثانية", "⏪ Back 30 seconds")) { tsSeek(-30) }
+            opt(L.t("⏩ تقديم ٣٠ ثانية", "⏩ Forward 30 seconds")) { tsSeek(30) }
+        } else if (canTimeshift()) {
+            opt(L.t("⏸ إيقاف مؤقت مع حفظ البث", "⏸ Pause and save the channel")) { togglePlay() }
+        }
         opt(L.t("📐 إطار وحجم الصورة", "📐 Picture frame & size") + " (${(zoom * 100).toInt()}%)") { frameDialog() }
         opt(L.t("💬 إضافة ترجمة من ملف (SRT / ASS / VTT)", "💬 Load subtitle file (SRT / ASS / VTT)")) { pickSubtitle.launch("*/*") }
         opt(L.t("🌐 إضافة ترجمة من رابط", "🌐 Load subtitle from a link")) { subtitleUrlDialog() }
@@ -1473,6 +1605,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopTimeshift()
         saveWatch()
         startJob?.cancel(); keepAliveJob?.cancel(); sleepJob?.cancel(); prefetchJob?.cancel()
         errorDialog?.dismiss()

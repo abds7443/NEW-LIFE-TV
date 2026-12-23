@@ -146,6 +146,10 @@ data class AppSettings(
     val kidsMode: Boolean = false,
     /** Resume movies and episodes where they were left. */
     val resumePlayback: Boolean = true,
+    /** Pause live TV: keep saving the channel while paused, continue from the same moment */
+    val timeshift: Boolean = true,
+    /** Longest pause kept (minutes) */
+    val timeshiftMinutes: Int = 60,
     /** Prepare the next/previous channel links in advance for faster zapping. */
     val fastZap: Boolean = true,
     /** Picture size kept for every channel (1 = 100%); < 1 shrinks for TVs that cut the edges. */

@@ -98,6 +98,8 @@ fun SettingsContent(vm: MainViewModel) {
             ),
             s.uhdPlayer,
         ) { v -> update { it.copy(uhdPlayer = v) } }
+        ChoiceRow(L.t("⏸ إيقاف البث المباشر مؤقتاً والمتابعة من نفس اللحظة", "⏸ Pause live TV and continue from the same moment"), yesNo, s.timeshift) { v -> update { it.copy(timeshift = v) } }
+        ChoiceRow(L.t("أطول مدة إيقاف محفوظة (دقيقة)", "Longest pause kept (minutes)"), listOf(15, 30, 60, 90, 120).map { it to "$it" }, s.timeshiftMinutes) { v -> update { it.copy(timeshiftMinutes = v) } }
         ChoiceRow(L.t("صورة في صورة تلقائياً عند الخروج", "Auto picture-in-picture on Home"), yesNo, s.autoPip) { v -> update { it.copy(autoPip = v) } }
         ChoiceRow(L.t("إظهار الساعة والتاريخ أثناء المشاهدة", "Show clock & date while watching"), yesNo, s.playerClock) { v -> update { it.copy(playerClock = v) } }
         ChoiceRow(L.t("حجم التخزين المؤقت (ثانية)", "Buffer size (seconds)"), listOf(3, 8, 15, 30, 60).map { it to "$it" }, s.bufferSeconds) { v -> update { it.copy(bufferSeconds = v) } }
