@@ -14,6 +14,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,9 @@ class MainActivity : FragmentActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        // phone: the app's TV-style layout is used in landscape
+        if (com.newlife.tv.player.DeviceProfile.mode(this, ProfileStore.settings.value) == com.newlife.tv.player.DeviceProfile.MOBILE)
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         setContent { NewLifeTheme { AppRoot(vm) } }
         if (savedInstanceState == null) handleShare(intent)
         // Auto-connect the VPN if the user enabled it and already allowed the VPN permission.
@@ -91,6 +95,8 @@ fun AppRoot(vm: MainViewModel) {
                 LockScreen(vm)
             } else {
                 if (vm.updateDialog) UpdateDialog(vm)
+                val st by ProfileStore.settings.collectAsState()
+                if (!st.setupDone) DeviceSetupDialog()
                 CrashReportDialog()
                 when (val s = vm.screen) {
                     Screen.Profiles -> ProfilesScreen(vm)

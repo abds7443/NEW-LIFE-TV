@@ -121,6 +121,16 @@ data class AppSettings(
     val tvMaxHeight: Int = 0,
     /** TV HDR: "auto" (from HDMI), "yes", "no" */
     val tvHdr: String = "auto",
+    /** Device kind: "auto" (detected), "mobile", "box", "tv" */
+    val deviceMode: String = "auto",
+    /** 4K / 8K through ExoPlayer's direct (tunneled) video path */
+    val tunnelUhd: Boolean = true,
+    /** Switch the HDMI output to the video's resolution (4K) while playing */
+    val autoFrameRate: Boolean = true,
+    /** Touch gestures in the player (tap, double tap seek, swipe volume / brightness) */
+    val touchGestures: Boolean = false,
+    /** First start: the device setup was done */
+    val setupDone: Boolean = false,
     // ---- parental control ----
     val parentalPin: String = "0000",
     val appLockEnabled: Boolean = false,

@@ -377,6 +377,10 @@ class PlayerActivity : ComponentActivity() {
         }
         root.addView(dbg, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(8); marginStart = dp(8) })
         volumeControlStream = AudioManager.STREAM_MUSIC
+        val st0 = ProfileStore.settings.value
+        isMobile = DeviceProfile.mode(this, st0) == DeviceProfile.MOBILE
+        if (isMobile) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (isMobile || st0.touchGestures) setupGestures(root)
         setContentView(root)
         startClock()
         startDebugLine()
@@ -662,6 +666,71 @@ class PlayerActivity : ComponentActivity() {
     private var beyondShown = false
 
     private var hlsDowngradeTried = false
+    private var isMobile = false
+    private var gestureLabel: TextView? = null
+
+    /**
+     * Phone touch controls: tap = show / hide controls; double tap left / right = -10 s / +10 s
+     * (live: timeshift 30 s); swipe up / down on the right = volume, on the left = brightness;
+     * pinch = zoom the picture.
+     */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun setupGestures(root: FrameLayout) {
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val label = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 22f; setBackgroundColor(0x88000000.toInt())
+            setPadding(dp(18), dp(10), dp(18), dp(10)); visibility = View.GONE
+        }
+        gestureLabel = label
+        root.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        var startY = 0f; var startVol = 0; var startBright = 0.5f; var side = 0; var swiping = false
+        fun flash(t: String) { label.text = t; label.visibility = View.VISIBLE; label.removeCallbacks(hideLabel); label.postDelayed(hideLabel, 900) }
+        val detector = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: android.view.MotionEvent): Boolean {
+                startY = e.y; startVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                startBright = window.attributes.screenBrightness.takeIf { it >= 0 } ?: 0.5f
+                side = if (e.x > root.width / 2f) 1 else -1; swiping = false
+                return true
+            }
+            override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                if (overlay.visibility == View.VISIBLE) hideOverlay() else showOverlay(); return true
+            }
+            override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                val fwd = e.x > root.width / 2f
+                when {
+                    tsReq != null -> tsSeek(if (fwd) 30 else -30)
+                    !isLive -> { engine?.seekBy(if (fwd) 10_000 else -10_000); flash(if (fwd) "⏩ 10s" else "⏪ 10s") }
+                    else -> if (canTimeshift() && !fwd) flash(L.t("اضغط ⏸ أولاً للرجوع في البث", "Press ⏸ first to go back")) else Unit
+                }
+                return true
+            }
+            override fun onScroll(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, dx: Float, dy: Float): Boolean {
+                val total = startY - e2.y
+                if (!swiping && kotlin.math.abs(total) < dp(20)) return false
+                swiping = true
+                val frac = total / (root.height * 0.7f)
+                if (side > 0) {
+                    val v = (startVol + frac * maxVol).toInt().coerceIn(0, maxVol)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
+                    flash("🔊 ${v * 100 / maxOf(1, maxVol)}%")
+                } else {
+                    val b = (startBright + frac).coerceIn(0.02f, 1f)
+                    window.attributes = window.attributes.also { it.screenBrightness = b }
+                    flash("☀ ${(b * 100).toInt()}%")
+                }
+                return true
+            }
+        })
+        val pinch = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                setZoom((zoom * d.scaleFactor).coerceIn(0.8f, 1.6f), false); return true
+            }
+        })
+        root.setOnTouchListener { _, ev -> pinch.onTouchEvent(ev); if (!pinch.isInProgress) detector.onTouchEvent(ev); true }
+    }
+
+    private val hideLabel = Runnable { gestureLabel?.visibility = View.GONE }
 
     /**
      * The stream needs more than this box (or TV) can show. Like other IPTV apps:
@@ -735,7 +804,7 @@ class PlayerActivity : ComponentActivity() {
      * video, keeping the same refresh rate. Android puts the old mode back when the player closes.
      */
     private fun matchDisplay(w: Int, h: Int) {
-        if (Build.VERSION.SDK_INT < 23 || modeSwitched || (h < 1600 && w < 3000)) return
+        if (Build.VERSION.SDK_INT < 23 || modeSwitched || (h < 1600 && w < 3000) || !ProfileStore.settings.value.autoFrameRate) return
         runCatching {
             @Suppress("DEPRECATION") val d = windowManager.defaultDisplay
             val cur = d.mode
@@ -1667,7 +1736,7 @@ class PlayerActivity : ComponentActivity() {
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
             // Tunneled video (decoder -> screen directly, like Vimu): needed on many Allwinner boxes for 4K / 8K
-            tunneled = useTunnel || isUhdTitle(r)
+            tunneled = useTunnel || (isUhdTitle(r) && ProfileStore.settings.value.tunnelUhd)
             // ask adaptive streams (HLS with several qualities) only for what this box + TV can show
             val best = DeviceCaps.bestHeight(this@PlayerActivity)
             val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this@PlayerActivity).apply {
@@ -1677,7 +1746,12 @@ class PlayerActivity : ComponentActivity() {
                     .setExceedVideoConstraintsIfNecessary(true))
             }
             val player = ExoPlayer.Builder(this@PlayerActivity, renderers).setMediaSourceFactory(msf).setLoadControl(load)
-                .setTrackSelector(selector).build()
+                .setTrackSelector(selector)
+                // phone: a call or another app's sound pauses the video, it plays again afterwards
+                .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA).setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), isMobile)
+                .setHandleAudioBecomingNoisy(isMobile)
+                .build()
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     when (state) {

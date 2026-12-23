@@ -1,5 +1,10 @@
 package com.newlife.tv.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,6 +67,7 @@ fun SettingsContent(vm: MainViewModel) {
     val yesNo = listOf(true to L.t("نعم", "Yes"), false to L.t("لا", "No"))
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        DeviceSection(s, pctx) { t -> update(t) }
         ChoiceRow(L.t("اللغة / Language", "Language / اللغة"), listOf(true to "العربية", false to "English"), s.arabic) { v -> update { it.copy(arabic = v) } }
         ChoiceRow(
             L.t("مشغل الفيديو", "Video player"),
@@ -247,5 +253,69 @@ fun UpdateDialog(vm: MainViewModel) {
         dismissButton = {
             NButton(L.t("لاحقاً", "Later"), enabled = vm.updateProgress == null) { vm.updateDialog = false }
         },
+    )
+}
+
+
+/** Device kind (phone / box / TV), what it can do, and one button for the best picture & sound. */
+@Composable
+private fun DeviceSection(s: AppSettings, ctx: android.content.Context, update: ((AppSettings) -> AppSettings) -> Unit) {
+    val P = com.newlife.tv.player.DeviceProfile
+    val detected = remember { P.detect(ctx) }
+    val summary = remember(s.deviceMode, s.tvMaxHeight, s.tvHdr) { P.summary(ctx, s) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(14.dp)) {
+        Text(L.t("🧠 الجهاز والتحسين التلقائي", "🧠 Device & auto optimization"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(summary, fontSize = 13.sp, color = Palette.Text2, modifier = Modifier.padding(top = 6.dp))
+        ChoiceRow(
+            L.t("نوع الجهاز", "Device kind"),
+            listOf(
+                "auto" to L.t("تلقائي: ", "Auto: ") + P.label(detected),
+                P.MOBILE to P.label(P.MOBILE),
+                P.BOX to P.label(P.BOX),
+                P.TV to P.label(P.TV),
+            ),
+            s.deviceMode,
+        ) { v -> update { it.copy(deviceMode = v) } }
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            NButton(L.t("⚡ أفضل صورة وصوت لهذا الجهاز", "⚡ Best picture & sound for this device"), primary = true) {
+                update { cur -> P.optimal(ctx, cur, P.mode(ctx, cur)) }
+                android.widget.Toast.makeText(ctx, L.t("✅ تم ضبط الإعدادات المثلى لهذا الجهاز", "✅ Best settings applied"), android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        val yn = listOf(true to L.t("نعم", "Yes"), false to L.t("لا", "No"))
+        ChoiceRow(L.t("4K / 8K بالمسار المباشر للصورة (Tunneling)", "4K / 8K through the direct video path (tunneling)"), yn, s.tunnelUhd) { v -> update { it.copy(tunnelUhd = v) } }
+        ChoiceRow(L.t("تحويل خرج HDMI إلى دقة الفيديو (4K) أثناء التشغيل", "Switch HDMI output to the video resolution (4K)"), yn, s.autoFrameRate) { v -> update { it.copy(autoFrameRate = v) } }
+        ChoiceRow(L.t("لمس الشاشة في المشغل (نقرتان للتقديم، سحب للصوت والإضاءة)", "Touch controls in the player"), yn, s.touchGestures) { v -> update { it.copy(touchGestures = v) } }
+    }
+}
+
+/** First start: choose the device kind; the best settings are applied at once. */
+@Composable
+fun DeviceSetupDialog() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val P = com.newlife.tv.player.DeviceProfile
+    val detected = remember { P.detect(ctx) }
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(L.t("👋 أهلاً بك في NEW LIFE TV", "👋 Welcome to NEW LIFE TV")) },
+        text = {
+            Column {
+                Text(L.t("على أي جهاز تشغّل البرنامج؟ سيُضبط العرض والتحكم وأفضل صورة وصوت حسب جهازك.",
+                    "Which device is this? Layout, controls and the best picture & sound will be set for it."))
+                Text(L.t("اكتشفنا: ", "Detected: ") + P.label(detected), color = Palette.Accent, modifier = Modifier.padding(top = 8.dp))
+                Spacer(Modifier.height(10.dp))
+                listOf(
+                    P.MOBILE to L.t("📱 موبايل / تابلت — لمس الشاشة", "📱 Phone / tablet — touch screen"),
+                    P.BOX to L.t("📦 بوكس أندرويد — ريموت وأسهم", "📦 Android box — remote & arrows"),
+                    P.TV to L.t("📺 تلفزيون أندرويد — ريموت التلفزيون", "📺 Android TV — TV remote"),
+                ).forEach { (m, label) ->
+                    NButton(label + if (m == detected) L.t("  ✓ مستحسن", "  ✓ recommended") else "", primary = m == detected,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        ProfileStore.updateSettings { cur -> P.optimal(ctx, cur, m) }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
     )
 }
