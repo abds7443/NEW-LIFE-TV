@@ -640,13 +640,7 @@ class PlayerActivity : ComponentActivity() {
     private fun noPicture(eng: Engine) {
         val r = req ?: return
         ready = false
-        if (eng is ExoEngine && !eng.tunneled) {
-            useTunnel = true
-            showOsd(L.t("🎞 صوت بدون صورة — تجربة الوضع المباشر للصورة…", "🎞 No picture — trying tunneled video…"))
-            engine?.release(); engine = null
-            lifecycleScope.launch { delay(800); if (!isFinishing && req === r) startPlayback(r, ENGINE_EXO) }
-            return
-        }
+        // order: the other player first (its picture can be checked), the direct mode last
         val other = if (engineKind == ENGINE_EXO) ENGINE_VLC else ENGINE_EXO
         if (other !in tried) {
             Toast.makeText(this, L.t("صوت بدون صورة — التشغيل بـ ", "No picture — playing with ") + (if (other == ENGINE_VLC) "VLC" else "ExoPlayer"), Toast.LENGTH_SHORT).show()
@@ -654,8 +648,22 @@ class PlayerActivity : ComponentActivity() {
             retryLater { startPlayback(r, other) }
             return
         }
+        if (!useTunnel) {
+            useTunnel = true
+            showOsd(L.t("🎞 صوت بدون صورة — تجربة الوضع المباشر للصورة…", "🎞 No picture — trying the direct video path…"))
+            engine?.release(); engine = null
+            lifecycleScope.launch { delay(800); if (!isFinishing && req === r) startPlayback(r, ENGINE_EXO) }
+            // the direct mode cannot report its picture: after 12 s the user decides (message stays)
+            lifecycleScope.launch {
+                delay(12_000)
+                if (!isFinishing && req === r && engine != null)
+                    Toast.makeText(this@PlayerActivity, L.t("لا صورة؟ اضغط OK ← 🔄 تبديل المشغل، أو رجوع", "No picture? OK → 🔄 Switch player, or Back"), Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         externalTried = true
-        startExternalChain(L.t("صوت بدون صورة", "Sound but no picture"))
+        if (ProfileStore.settings.value.autoExternal) startExternalChain(L.t("صوت بدون صورة", "Sound but no picture"))
+        else notSuitable(L.t("صوت بدون صورة", "Sound but no picture"))
     }
 
     /**
@@ -760,6 +768,8 @@ class PlayerActivity : ComponentActivity() {
                 "All available players were tried, no picture:\n${tried.joinToString(" • ")}\n\nReason: $reason\n\nYour box + TV show up to ${DeviceCaps.bestHeight(this)}p.\nPick another version (FHD / HD)."))
             .setNegativeButton(L.t("رجوع", "Back")) { _, _ -> finish() }
         if (e != null) b.setPositiveButton(L.t("🔍 نسخ أخرى", "🔍 Other versions")) { _, _ -> Session.findBetterFor = e; finish() }
+        if (!chainDone && ExternalPlayer.CHAIN.any { ExternalPlayer.isInstalled(this, it) })
+            b.setNeutralButton(L.t("▶ جرّب المشغلات الخارجية", "▶ Try external players")) { _, _ -> startExternalChain(reason) }
         runCatching { b.show().getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus() }
     }
 
@@ -907,6 +917,8 @@ class PlayerActivity : ComponentActivity() {
             @Suppress("DEPRECATION") val d = windowManager.defaultDisplay
             val cur = d.mode
             val curMax = maxOf(cur.physicalWidth, cur.physicalHeight)
+            // already a 4K output (UI may still be 720p): never switch, it put the video in a corner
+            if (curMax >= 3800) return
             val best = d.supportedModes
                 .filter { maxOf(it.physicalWidth, it.physicalHeight) >= 3840 }
                 .minWithOrNull(compareBy({ kotlin.math.abs(it.refreshRate - cur.refreshRate) }, { -it.physicalWidth }))
@@ -1042,7 +1054,9 @@ class PlayerActivity : ComponentActivity() {
         }
         if (isLive && tryBackupServer()) return
         if ((containerIssue || msg.contains("DECOD", true) || msg.contains("FORMAT", true)) && !chainDone) {
-            startExternalChain(msg.lines().first()); return
+            if (ProfileStore.settings.value.autoExternal) startExternalChain(msg.lines().first())
+            else notSuitable(msg.lines().first())
+            return
         }
         showErrorDialog(msg, manual = false)
     }

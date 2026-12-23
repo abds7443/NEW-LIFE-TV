@@ -124,9 +124,11 @@ data class AppSettings(
     /** Device kind: "auto" (detected), "mobile", "box", "tv" */
     val deviceMode: String = "auto",
     /** 4K / 8K through ExoPlayer's direct (tunneled) video path */
-    val tunnelUhd: Boolean = true,
+    val tunnelUhd: Boolean = false,
     /** Switch the HDMI output to the video's resolution (4K) while playing */
-    val autoFrameRate: Boolean = true,
+    val autoFrameRate: Boolean = false,
+    /** When the app's players show no picture: open the external players one after the other by itself */
+    val autoExternal: Boolean = false,
     /** Touch gestures in the player (tap, double tap seek, swipe volume / brightness) */
     val touchGestures: Boolean = false,
     /** First start: the device setup was done */

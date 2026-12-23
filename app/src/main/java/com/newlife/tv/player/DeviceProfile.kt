@@ -80,8 +80,10 @@ object DeviceProfile {
             deviceMode = mode,
             // boxes of these chips show 4K / 8K reliably only through ExoPlayer's direct (tunneled) path
             playerEngine = "auto",
-            tunnelUhd = boxChip() || mode != MOBILE,
-            autoFrameRate = mode != MOBILE && best >= 2160,
+            // both made the picture black or small in a corner on Allwinner boxes: off by default,
+            // the normal path (like MyTV / Vimu) is used
+            tunnelUhd = false,
+            autoFrameRate = false,
             // more memory -> longer buffer (fewer stops), small boxes keep it short
             bufferSeconds = when { ram >= 3500 -> 30; ram >= 1800 -> 20; else -> 10 },
             timeshift = free > 3000,

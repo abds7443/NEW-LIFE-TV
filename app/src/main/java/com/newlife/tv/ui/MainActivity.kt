@@ -41,6 +41,16 @@ class MainActivity : FragmentActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        // one-time fix: HDMI mode switching and the direct video path made 4K black or small in a
+        // corner on Allwinner boxes -> turned off for everybody once (can be turned on again)
+        runCatching {
+            val mg = getSharedPreferences("migrations", MODE_PRIVATE)
+            if (!mg.getBoolean("uhd_safe_v1", false)) {
+                ProfileStore.updateSettings { it.copy(tunnelUhd = false, autoFrameRate = false) }
+                getSharedPreferences("play_memory", MODE_PRIVATE).edit().clear().apply()
+                mg.edit().putBoolean("uhd_safe_v1", true).apply()
+            }
+        }
         // device answer remembered apart from the settings: put it back if a backup restore removed it
         runCatching {
             val sp = getSharedPreferences("device_setup", MODE_PRIVATE)
