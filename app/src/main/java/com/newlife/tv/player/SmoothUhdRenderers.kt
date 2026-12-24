@@ -88,10 +88,6 @@ private class LateTolerantVideoRenderer(
 ) : MediaCodecVideoRenderer(ctx, factory, selector, joiningMs, fallback, handler, listener, 50) {
     /** never skip whole seconds of picture to reach the next key frame */
     override fun shouldDropBuffersToKeyframe(earlyUs: Long, elapsedRealtimeUs: Long, isLastBuffer: Boolean) = false
-    /** drop a frame only when it is really late (0.3 s instead of 0.03 s) */
-    override fun shouldDropOutputBuffer(earlyUs: Long, elapsedRealtimeUs: Long, isLastBuffer: Boolean) =
-        earlyUs < -300_000 && !isLastBuffer
-    /** a late frame is still drawn if nothing was drawn for 50 ms */
-    override fun shouldForceRenderOutputBuffer(earlyUs: Long, elapsedSinceLastRenderUs: Long) =
-        earlyUs < -30_000 && elapsedSinceLastRenderUs > 50_000
+    // Late single frames are dropped normally (ExoPlayer default, 30 ms): drawing late frames
+    // instead (fix-82) made the picture run behind the sound on some channels.
 }
