@@ -235,6 +235,7 @@ class PlayerActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------ setup
     override fun onCreate(savedInstanceState: Bundle?) {
+        runCatching { AvSync.load(this) }
         if (!pcmAudioNeeded) pcmAudioNeeded = runCatching { getSharedPreferences("audio_out", MODE_PRIVATE).getBoolean("pcm", false) }.getOrDefault(false)
         super.onCreate(savedInstanceState)
         ProfileStore.init(this)
@@ -349,6 +350,7 @@ class PlayerActivity : ComponentActivity() {
                 if (!isLive && pos > 3000) lifecycleScope.launch { delay(2500); engine?.seekBy(pos - (engine?.position() ?: 0L)) }
             }
         }
+        add(L.t("🔊⏱ مزامنة الصوت", "🔊⏱ Audio sync")) { avSyncDialog() }
         add(L.t("⚙ المزيد", "⚙ More")) { moreDialog() }
         add(L.t("خيارات", "Options")) { optionsDialog() }
         add(L.t("الجودة", "Quality")) { engine?.tracks(0) }
@@ -558,6 +560,25 @@ class PlayerActivity : ComponentActivity() {
             if (r != null && engine === eng && eng.isPlaying() && eng.hasPicture() && tsReq == null) {
                 if (eng is ExoEngine && !eng.tunneled && eng.framesDrawn() > 0) PlayMemory.put(this@PlayerActivity, r, ENGINE_EXO)
                 else if (eng is VlcEngine && !r.isLive) PlayMemory.put(this@PlayerActivity, r, ENGINE_VLC)
+            }
+        }
+        // live channel whose picture really is black (provider stopped it / "event only" channel):
+        // the frames are drawn but they are black -> tell the user instead of a silent black screen
+        if (isLive) lifecycleScope.launch {
+            delay(10_000)
+            suspend fun black(): Boolean {
+                val e = engine as? ExoEngine ?: return false
+                if (e !== eng || e.tunneled || e.framesDrawn() < 30) return false
+                val lum = kotlinx.coroutines.suspendCancellableCoroutine<Float?> { c -> e.sampleBrightness { if (c.isActive) c.resumeWith(Result.success(it)) } }
+                return lum != null && lum < 0.06f
+            }
+            if (black()) {
+                delay(5_000)   // not a fade between two programmes
+                if (black() && !isFinishing) {
+                    com.newlife.tv.data.ErrorLog.log("player", "Source sends a black picture", req?.title ?: "")
+                    showOsd(L.t("📴 القناة لا تبث صورة حالياً من المزوّد\n(متوقفة أو تعمل وقت الحدث فقط)",
+                        "📴 This channel sends no picture right now\n(stopped by the provider or event-only)"), 8000)
+                }
             }
         }
         // sound but black screen (decoder gives no picture on this box): try the other player
@@ -1664,11 +1685,59 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ------------------------------------------------------------------ volume / brightness / zoom
-    private fun showOsd(text: String) {
+    /** Sound earlier / later against the picture (ExoPlayer), plus the sound output mode. */
+    private fun avSyncDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+        val value = TextView(this).apply { textSize = 20f; setTextColor(Color.WHITE); gravity = android.view.Gravity.CENTER }
+        fun show() {
+            val ms = AvSync.offsetUs / 1000
+            value.text = when {
+                ms == 0L -> L.t("بدون تعديل (0 ms)", "No change (0 ms)")
+                ms > 0 -> L.t("الصوت متأخر $ms ms", "Sound later by $ms ms")
+                else -> L.t("الصوت مُقدَّم ${-ms} ms", "Sound earlier by ${-ms} ms")
+            }
+        }
+        show()
+        box.addView(TextView(this).apply {
+            text = L.t("الكلام يسبق حركة الشفاه ← اضغط «الصوت أبطأ»\nحركة الشفاه تسبق الكلام ← اضغط «الصوت أسرع»",
+                "Voice before the lips → \"Sound later\"\nLips before the voice → \"Sound earlier\"")
+            setTextColor(Color.LTGRAY); textSize = 14f
+        })
+        box.addView(value)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER }
+        fun btn(label: String, deltaMs: Long?) = android.widget.Button(this).apply {
+            text = label; isFocusable = true
+            setOnClickListener {
+                AvSync.save(this@PlayerActivity, if (deltaMs == null) 0L else AvSync.offsetUs + deltaMs * 1000)
+                show()
+            }
+            row.addView(this)
+        }
+        btn(L.t("الصوت أسرع −100", "Sound earlier −100"), -100)
+        btn("−25", -25)
+        btn("0", null)
+        btn("+25", 25)
+        btn(L.t("الصوت أبطأ +100", "Sound later +100"), 100)
+        box.addView(row)
+        val pcm = android.widget.CheckBox(this).apply {
+            text = L.t("فك صوت Dolby على البوكس (PCM)", "Decode Dolby sound on the box (PCM)")
+            setTextColor(Color.WHITE); isChecked = pcmAudio
+            setOnCheckedChangeListener { _, on ->
+                pcmAudio = on
+                getSharedPreferences("audio_out", MODE_PRIVATE).edit().putBoolean("pcm", on).apply()
+                req?.let { r -> tried.clear(); startPlayback(r, ENGINE_EXO) }
+            }
+        }
+        box.addView(pcm)
+        AlertDialog.Builder(this).setTitle(L.t("🔊⏱ مزامنة الصوت مع الصورة", "🔊⏱ Audio / picture sync"))
+            .setView(box).setPositiveButton("OK", null).show()
+    }
+
+    private fun showOsd(text: String, ms: Long = 1300) {
         osd.text = text
         osd.visibility = View.VISIBLE
         osdJob?.cancel()
-        osdJob = lifecycleScope.launch { delay(1300); osd.visibility = View.GONE }
+        osdJob = lifecycleScope.launch { delay(ms); osd.visibility = View.GONE }
     }
 
     private fun volumePercent(): Int {
@@ -1890,7 +1959,7 @@ class PlayerActivity : ComponentActivity() {
             else DefaultLoadControl.Builder()
                 .setBufferDurationsMs(minBuf, maxOf(minBuf * 2, 50_000), 1500, minOf(3000, minBuf))
                 .build()
-            val renderers = (if (uhd || pcmAudio) SmoothUhdRenderers(this@PlayerActivity, smooth = uhd, pcmOnly = pcmAudio) else DefaultRenderersFactory(this@PlayerActivity))
+            val renderers = SmoothUhdRenderers(this@PlayerActivity, smooth = uhd, pcmOnly = pcmAudio)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
             // Tunneled video (decoder -> screen directly, like Vimu): needed on many Allwinner boxes for 4K / 8K
@@ -2000,6 +2069,24 @@ class PlayerActivity : ComponentActivity() {
         private var firstFrame = false
         private var uhd = false
         var tunneled = false
+        /** Average brightness 0..1 of the picture on screen (null = cannot be read on this device). */
+        fun sampleBrightness(cb: (Float?) -> Unit) {
+            val sv = pv.videoSurfaceView as? android.view.SurfaceView
+            if (Build.VERSION.SDK_INT < 24 || sv == null || sv.width == 0 || !sv.holder.surface.isValid) { cb(null); return }
+            val bmp = android.graphics.Bitmap.createBitmap(64, 36, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                android.view.PixelCopy.request(sv, bmp, { res ->
+                    if (res != android.view.PixelCopy.SUCCESS) { bmp.recycle(); cb(null); return@request }
+                    var sum = 0.0
+                    for (y in 0 until 36) for (x in 0 until 64) {
+                        val c = bmp.getPixel(x, y)
+                        sum += (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0
+                    }
+                    bmp.recycle()
+                    cb((sum / (64 * 36)).toFloat())
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
+            } catch (t: Throwable) { bmp.recycle(); cb(null) }
+        }
         fun framesDrawn(): Int = p?.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount } ?: 0
         override fun stats(): String {
             val c = p?.videoDecoderCounters ?: return "ExoPlayer${if (tunneled) " (direct)" else ""} • " + L.t("لا فاك ترميز بعد", "no decoder yet")

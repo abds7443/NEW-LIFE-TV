@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -30,7 +31,13 @@ class SmoothUhdRenderers(ctx: Context, private val smooth: Boolean = true, priva
      */
     @Suppress("DEPRECATION")
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
-        if (!pcmOnly) return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+        val base = if (!pcmOnly) super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+                   else pcmSink(context, enableAudioTrackPlaybackParams)
+        return base?.let { AvSyncSink(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pcmSink(context: Context, enableAudioTrackPlaybackParams: Boolean): AudioSink {
         return DefaultAudioSink.Builder(context)
             .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
             // 5.1 / 7.1 decoded sound -> stereo: many boxes refuse a 6-channel PCM output too
@@ -77,6 +84,29 @@ class SmoothUhdRenderers(ctx: Context, private val smooth: Boolean = true, priva
                     allowedVideoJoiningTimeMs, enableDecoderFallback, eventHandler, eventListener)
             }
         }
+    }
+}
+
+/**
+ * Sound / picture alignment chosen by the user (player menu → 🔊⏱). Positive = the sound comes later
+ * (fixes "the voice is before the lips"), negative = the sound comes earlier. Kept for all channels.
+ */
+object AvSync {
+    @Volatile var offsetUs = 0L
+    fun load(ctx: Context) { offsetUs = ctx.getSharedPreferences("audio_out", Context.MODE_PRIVATE).getLong("av_offset_us", 0L) }
+    fun save(ctx: Context, us: Long) {
+        offsetUs = us.coerceIn(-2_000_000L, 2_000_000L)
+        ctx.getSharedPreferences("audio_out", Context.MODE_PRIVATE).edit().putLong("av_offset_us", offsetUs).apply()
+    }
+}
+
+/** The picture follows the sound clock: moving that clock moves the picture against the sound. */
+@OptIn(UnstableApi::class)
+private class AvSyncSink(sink: AudioSink) : ForwardingAudioSink(sink) {
+    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+        val p = super.getCurrentPositionUs(sourceEnded)
+        if (p == AudioSink.CURRENT_POSITION_NOT_SET) return p
+        return (p + AvSync.offsetUs).coerceAtLeast(0L)
     }
 }
 
