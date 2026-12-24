@@ -235,6 +235,7 @@ class PlayerActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------ setup
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (!pcmAudioNeeded) pcmAudioNeeded = runCatching { getSharedPreferences("audio_out", MODE_PRIVATE).getBoolean("pcm", false) }.getOrDefault(false)
         super.onCreate(savedInstanceState)
         ProfileStore.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1927,6 +1928,9 @@ class PlayerActivity : ComponentActivity() {
                     // start ExoPlayer again, instead of going to VLC (black / broken 4K picture there)
                     if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && !pcmAudio) {
                         pcmAudio = true
+                        // remembered on this box: next channels start with PCM at once (no failed first
+                        // try + restart, which left some channels with a black screen)
+                        runCatching { getSharedPreferences("audio_out", MODE_PRIVATE).edit().putBoolean("pcm", true).apply() }
                         val r0 = req
                         com.newlife.tv.data.ErrorLog.log("player", "Audio bitstream refused -> PCM", r0?.title ?: "")
                         showOsd(L.t("🔊 تحويل الصوت إلى PCM…", "🔊 Switching sound to PCM…"))
