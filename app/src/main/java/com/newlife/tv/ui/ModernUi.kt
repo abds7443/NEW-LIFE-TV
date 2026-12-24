@@ -180,7 +180,7 @@ fun ModernHeader(now: Long, subtitle: String) {
 }
 
 @Composable
-fun SectionTitle(text: String) {
+fun StarTitle(text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
         Icon(Icons.Filled.Star, null, tint = Palette.Gold, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(8.dp))

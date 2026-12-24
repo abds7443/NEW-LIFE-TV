@@ -18,6 +18,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,42 +46,187 @@ import com.newlife.tv.data.AppSettings
 import com.newlife.tv.data.L
 import com.newlife.tv.data.ProfileStore
 
+/** Settings pages (left column) — the content shows only the chosen page. */
+private val settingsPages = listOf(
+    "⚙" to ("عام" to "General"),
+    "🎬" to ("المشغل والقنوات" to "Player & channels"),
+    "🎞" to ("الأفلام والمسلسلات" to "Movies & series"),
+    "🎨" to ("المظهر" to "Appearance"),
+    "👶" to ("الأطفال والسجل" to "Kids & history"),
+    "🔒" to ("الرقابة الأبوية" to "Parental control"),
+    "📡" to ("فحص القنوات" to "Channel check"),
+    "💾" to ("النسخ والتحديث" to "Backup & update"),
+    "ℹ" to ("حول البرنامج" to "About"),
+)
+
 @Composable
 fun SettingsPage(vm: MainViewModel) {
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            NButton(L.t("رجوع", "Back"), Icons.Filled.ArrowBack) { vm.back() }
-            SectionTitle(L.t("الإعدادات", "Settings"))
+    var page by remember { mutableStateOf(0) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(20_000); now = System.currentTimeMillis() } }
+    Column(
+        Modifier.fillMaxSize()
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF050B22), Color(0xFF0A1A4A), Color(0xFF050B22))))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        SettingsHeader(now)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxSize()) {
+            // ---- pages
+            Column(
+                Modifier.width(210.dp).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Color(0x330B1A47))
+                    .verticalScroll(rememberScrollState()).padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                settingsPages.forEachIndexed { i, (icon, names) ->
+                    PageItem(icon, if (L.arabic) names.first else names.second, i == page) { page = i }
+                }
+                Spacer(Modifier.height(10.dp))
+                GlowButton(L.t("رجوع", "Back"), Icons.Filled.ArrowBack, Glow.Night, small = true) { vm.back() }
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f).fillMaxHeight()) { SettingsContent(vm, page) }
         }
-        SettingsContent(vm)
     }
 }
 
+@Composable
+private fun SettingsHeader(now: Long) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF0A1433), Color(0xFF11286B), Color(0xFF0A1433))))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppLogo(48.dp)
+        Spacer(Modifier.width(10.dp))
+        Text("NEW LIFE ", fontSize = 26.sp, fontWeight = FontWeight.Black, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+        Text("TV", fontSize = 26.sp, fontWeight = FontWeight.Black, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = Palette.Gold)
+        Spacer(Modifier.weight(1f))
+        Icon(Icons.Filled.Settings, null, tint = Color(0xFF60A5FA), modifier = Modifier.size(30.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(L.t("الإعدادات", "Settings"), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(14.dp))
+        Box(Modifier.width(2.dp).height(42.dp).background(Palette.Gold))
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(L.hm(now), fontSize = 24.sp, fontWeight = FontWeight.Black, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            Text(L.fullDate(now), fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun PageItem(icon: String, label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (selected) androidx.compose.ui.graphics.Brush.verticalGradient(Glow.Gold) else androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)))
+            .border(if (focused) 3.dp else 0.dp, if (focused) Palette.Gold else Color.Transparent, shape)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(icon, fontSize = 20.sp)
+        Spacer(Modifier.width(10.dp))
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (selected) Color(0xFF1A1300) else Color.White, maxLines = 2)
+    }
+}
+
+/** Emoji shown in the card of a setting (chosen from its title). */
+private fun iconFor(title: String): String {
+    val t = title.lowercase()
+    return when {
+        "language" in t || "اللغة" in t -> "🌐"
+        "external" in t || "خارجي" in t -> "🧩"
+        "4k" in t -> "🖥"
+        "resolution" in t || "دقة" in t -> "📺"
+        "hdr" in t -> "🌈"
+        "player" in t || "مشغل" in t -> "🎬"
+        "pause" in t || "⏸" in t -> "⏸"
+        "longest" in t || "أطول" in t -> "⏳"
+        "picture-in" in t || "صورة في" in t -> "🖼"
+        "clock" in t || "الساعة" in t -> "🕐"
+        "buffer" in t || "التخزين" in t -> "📦"
+        "aspect" in t || "أبعاد" in t -> "📐"
+        "resume" in t || "متابعة" in t -> "⏯"
+        "movies and series" in t || "عرض الأفلام" in t -> "🎞"
+        "zapping" in t || "تبديل" in t -> "⚡"
+        "colour" in t || "لون" in t -> "🎨"
+        "kids" in t || "الأطفال" in t -> "👶"
+        "fingerprint" in t || "البصمة" in t -> "👆"
+        "lock" in t || "قفل" in t -> "🔒"
+        "dead" in t || "المتوقفة" in t -> "📡"
+        "device" in t || "الجهاز" in t -> "📱"
+        else -> "⚙"
+    }
+}
+
+/** One setting = one glowing card: icon, title and pill choices (chosen = blue with ✓). Yellow frame while the remote is inside. */
 @Composable
 private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, current: T, onPick: (T) -> Unit) {
-    Text(title, color = Palette.Text2, modifier = Modifier.padding(top = 12.dp))
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (value, label) ->
-            FilterChip(
-                selected = value == current,
-                onClick = { onPick(value) },
-                label = { Text(label) },
-                modifier = Modifier.focusRing(RoundedCornerShape(8.dp)),
-            )
+    var inside by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape)
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF12307A), Color(0xFF0B1E55))))
+            .border(if (inside) 3.dp else 1.dp, if (inside) Palette.Gold else Color(0x553B82F6), shape)
+            .onFocusChanged { inside = it.hasFocus }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0x664FA3FF), Color.Transparent)))
+            }
+            Text(iconFor(title), fontSize = 30.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                options.forEach { (value, label) -> ChoicePill(label, value == current) { onPick(value) } }
+            }
         }
     }
 }
 
 @Composable
-fun SettingsContent(vm: MainViewModel) {
+private fun ChoicePill(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier.scale(if (focused) 1.06f else 1f).clip(shape)
+            .background(if (selected) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8)))
+                        else androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x220B1A47), Color(0x220B1A47))))
+            .border(if (focused) 3.dp else 1.5.dp, if (focused) Palette.Gold else Color(0xFF3B82F6), shape)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selected) {
+            Icon(Icons.Filled.CheckCircle, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+    }
+}
+
+@Composable
+fun SettingsContent(vm: MainViewModel, page: Int? = null) {
+    fun show(i: Int) = page == null || page == i
     val s by ProfileStore.settings.collectAsState()
     val pctx = androidx.compose.ui.platform.LocalContext.current
     fun update(t: (AppSettings) -> AppSettings) = ProfileStore.updateSettings(t)
     val yesNo = listOf(true to L.t("نعم", "Yes"), false to L.t("لا", "No"))
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        if (show(0)) {
         DeviceSection(s, pctx) { t -> update(t) }
         ChoiceRow(L.t("اللغة / Language", "Language / اللغة"), listOf(true to "العربية", false to "English"), s.arabic) { v -> update { it.copy(arabic = v) } }
+        }
+        if (show(1)) {
         ChoiceRow(
             L.t("مشغل الفيديو", "Video player"),
             listOf(
@@ -114,17 +272,22 @@ fun SettingsContent(vm: MainViewModel) {
             listOf(0 to L.t("ملاءمة", "Fit"), 1 to L.t("ملء الشاشة", "Stretch"), 2 to L.t("تكبير", "Zoom"), 3 to L.t("عرض كامل", "Fit width")),
             s.resizeMode,
         ) { v -> update { it.copy(resizeMode = v) } }
-
+        ChoiceRow(L.t("تبديل القنوات السريع (تجهيز القناة التالية مسبقاً)", "Fast zapping (prepare next channel in advance)"), yesNo, s.fastZap) { v -> update { it.copy(fastZap = v) } }
+        }
+        if (show(2)) {
         ChoiceRow(L.t("متابعة الأفلام والحلقات من حيث توقفت", "Resume movies and episodes where you stopped"), yesNo, s.resumePlayback) { v -> update { it.copy(resumePlayback = v) } }
         ChoiceRow(L.t("عرض الأفلام والمسلسلات", "Show movies and series as"),
             listOf("posters" to L.t("🖼 أيقونات (صور)", "🖼 Icons (pictures)"), "names" to L.t("📃 أسماء", "📃 Names")), s.vodView) { v -> update { it.copy(vodView = v) } }
-        ChoiceRow(L.t("تبديل القنوات السريع (تجهيز القناة التالية مسبقاً)", "Fast zapping (prepare next channel in advance)"), yesNo, s.fastZap) { v -> update { it.copy(fastZap = v) } }
+        }
 
         // ---------------- look ----------------
+        if (show(3)) {
         SectionTitle(L.t("المظهر", "Appearance"), Modifier.padding(top = 16.dp))
         ChoiceRow(L.t("لون البرنامج", "App colours"), Themes.all.mapIndexed { i, t -> i to (if (L.arabic) t.ar else t.en) }, s.theme) { v -> update { it.copy(theme = v) } }
+        }
 
         // ---------------- kids & history ----------------
+        if (show(4)) {
         SectionTitle(L.t("وضع الأطفال والسجل", "Kids mode & history"), Modifier.padding(top = 16.dp))
         Text(L.t("وضع الأطفال يخفي مجموعات وقنوات الكبار، والخروج منه يحتاج الرقم السري.",
             "Kids mode hides adult groups and channels; leaving it needs the PIN."), color = Palette.Text2, fontSize = 12.sp)
@@ -144,7 +307,9 @@ fun SettingsContent(vm: MainViewModel) {
             }
         }
 
+        }
         // ---------------- parental control ----------------
+        if (show(5)) {
         SectionTitle(L.t("الرقابة الأبوية (Parental Control)", "Parental control"), Modifier.padding(top = 16.dp))
         Text(
             L.t("اضغط مطولاً على أي قناة أو مجموعة لقفلها أو إخفائها. القنوات والمجموعات المقفلة تحتاج الرقم السري لفتحها.",
@@ -172,7 +337,9 @@ fun SettingsContent(vm: MainViewModel) {
         if (changePin) ChangePinDialog(vm) { changePin = false }
         if (hideDialog) HideCategoriesDialog(vm) { hideDialog = false }
 
+        }
         // ---------------- channel check ----------------
+        if (show(6)) {
         SectionTitle(L.t("فحص القنوات", "Channel check"), Modifier.padding(top = 16.dp))
         Text(L.t("زر \"فحص القنوات\" فوق قائمة القنوات يجرّب كل قنوات المجموعة. اختر ماذا يحدث للقنوات المتوقفة:",
             "The \"Check channels\" button above the channel list tests every channel of the group. Choose what happens to dead channels:"),
@@ -184,6 +351,8 @@ fun SettingsContent(vm: MainViewModel) {
             "Check results are saved on the device and survive updates. Only star unorganized erases them."), color = Palette.Text2, fontSize = 12.sp)
         Row(Modifier.padding(vertical = 6.dp)) { NButton("star unorganized " + L.t("(كل السيرفرات)", "(all servers)"), danger = true) { vm.confirmUnorganize = "all" } }
 
+        }
+        if (show(7)) {
         if (!s.adminHidden) {
         VpnSection(vm)
 
@@ -211,6 +380,8 @@ fun SettingsContent(vm: MainViewModel) {
             if (vm.update != null) NButton(L.t("تحديث الآن", "Update now"), primary = true) { vm.downloadAndInstall(ctx) }
         }
 
+        }
+        if (show(8)) {
         SectionTitle(L.t("حول التطبيق", "About"), Modifier.padding(top = 16.dp))
         Text("NEW LIFE TV", fontSize = 16.sp)
         Text(
@@ -220,6 +391,7 @@ fun SettingsContent(vm: MainViewModel) {
             ),
             color = Palette.Text2,
         )
+        }
         Spacer(Modifier.height(40.dp))
     }
 }

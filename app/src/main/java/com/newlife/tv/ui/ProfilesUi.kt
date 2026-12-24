@@ -451,7 +451,7 @@ fun ProfilesScreen(vm: MainViewModel) {
                 }
             }
         } else {
-            SectionTitle(L.t("اشتراكاتي", "My Subscriptions"))
+            StarTitle(L.t("اشتراكاتي", "My Subscriptions"))
             val sorted = profiles.sortedByDescending { it.lastUsed }
             LazyVerticalGrid(GridCells.Adaptive(420.dp), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(sorted.size) { i ->
