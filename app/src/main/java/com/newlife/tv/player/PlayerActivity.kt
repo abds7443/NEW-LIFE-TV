@@ -369,6 +369,9 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         add(L.t("🔊⏱ مزامنة الصوت", "🔊⏱ Audio sync")) { avSyncDialog() }
+        // screen capture: mode A only (or to stop a video that is still recording)
+        if (!ProfileStore.settings.value.adminHidden || com.newlife.tv.record.ScreenCapture.recording)
+            add(L.t("📸 تصوير الشاشة", "📸 Screen capture")) { captureDialog() }
         add("☀ −") { setVideoBrightness(-0.1f) }
         add("☀ +") { setVideoBrightness(+0.1f) }
         add(L.t("ℹ معلومات تشغيل/إغلاق", "ℹ Info on/off")) {
@@ -1734,6 +1737,22 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ------------------------------------------------------------------ volume / brightness / zoom
+    /** 📸 picture of the screen / ⏺ video of the screen (⏹ when it is recording). */
+    private fun captureDialog() {
+        val rec = com.newlife.tv.record.ScreenCapture.recording
+        val items = if (rec) arrayOf(L.t("⏹ إيقاف تسجيل الشاشة وحفظه", "⏹ Stop and save the screen video"))
+                    else arrayOf(L.t("📸 لقطة صورة للشاشة", "📸 Picture of the screen"), L.t("⏺ تسجيل فيديو للشاشة", "⏺ Video of the screen"))
+        AlertDialog.Builder(this).setTitle(L.t("📸 تصوير الشاشة", "📸 Screen capture"))
+            .setItems(items) { _, w ->
+                hideOverlay()
+                when {
+                    rec -> com.newlife.tv.record.ScreenCapture.stop(this)
+                    w == 0 -> com.newlife.tv.record.ScreenCapture.start(this, com.newlife.tv.record.ScreenCapture.SHOT)
+                    else -> com.newlife.tv.record.ScreenCapture.start(this, com.newlife.tv.record.ScreenCapture.RECORD)
+                }
+            }.show()
+    }
+
     /** Sound earlier / later against the picture (ExoPlayer), plus the sound output mode. */
     private fun avSyncDialog() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }

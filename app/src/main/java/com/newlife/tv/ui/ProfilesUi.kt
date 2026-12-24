@@ -280,8 +280,10 @@ fun QuickAddDialog(vm: MainViewModel) {
                     color = Palette.Text2, fontSize = 11.sp, modifier = Modifier.padding(vertical = 6.dp))
                 Field(L.t("الروابط", "Links"), text, Modifier.fillMaxWidth().heightIn(min = 120.dp), singleLine = false) { text = it }
                 Spacer(Modifier.height(6.dp))
-                Field(L.t("MAC للبورتالات (اختياري)", "MAC for portals (optional)"), mac, Modifier.fillMaxWidth(), placeholder = "00:1A:79:…") { mac = it }
-                Spacer(Modifier.height(6.dp))
+                if (!adminHidden()) {   // device data (MAC): mode A only
+                    Field(L.t("MAC للبورتالات (اختياري)", "MAC for portals (optional)"), mac, Modifier.fillMaxWidth(), placeholder = "00:1A:79:…") { mac = it }
+                    Spacer(Modifier.height(6.dp))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NButton(L.t("📋 لصق من الحافظة", "📋 Paste from clipboard")) {
                         val c = clip.getText()?.text.orEmpty()
@@ -399,6 +401,27 @@ fun ProfilesScreen(vm: MainViewModel) {
                 runCatching { pickFile.launch(arrayOf("video/*", "audio/*", "application/octet-stream", "*/*")) }
             }
             GlowButton(L.t("صوري وفيديوهاتي", "My photos & videos"), Icons.Filled.PhotoLibrary, Glow.Purple) { vm.push(Screen.Gallery) }
+            val capCtx = LocalContext.current
+            var capMenu by remember { mutableStateOf(false) }
+            // screen capture: mode A only (a video still running can always be stopped)
+            if (!hide || com.newlife.tv.record.ScreenCapture.recording)
+            GlowButton(if (com.newlife.tv.record.ScreenCapture.recording) L.t("⏹ إيقاف تسجيل الشاشة", "⏹ Stop screen video") else L.t("📸 تصوير الشاشة", "📸 Screen capture"),
+                null, Glow.Purple) {
+                if (com.newlife.tv.record.ScreenCapture.recording) com.newlife.tv.record.ScreenCapture.stop(capCtx) else capMenu = true
+            }
+            if (capMenu && !hide) AlertDialog(
+                onDismissRequest = { capMenu = false },
+                title = { Text(L.t("📸 تصوير الشاشة", "📸 Screen capture")) },
+                text = { Text(L.t("بعد الاختيار يسألك أندرويد عن الإذن. اللقطات في Pictures/NewLifeTV والفيديو في Movies/NewLifeTV، وتظهر في «صوري وفيديوهاتي».",
+                    "Android asks for permission after you choose. Pictures go to Pictures/NewLifeTV, videos to Movies/NewLifeTV — also shown in \"My photos & videos\".")) },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NButton(L.t("📸 صورة", "📸 Picture"), primary = true) { capMenu = false; com.newlife.tv.record.ScreenCapture.start(capCtx, com.newlife.tv.record.ScreenCapture.SHOT) }
+                        NButton(L.t("⏺ فيديو", "⏺ Video")) { capMenu = false; com.newlife.tv.record.ScreenCapture.start(capCtx, com.newlife.tv.record.ScreenCapture.RECORD) }
+                    }
+                },
+                dismissButton = { TextButton(onClick = { capMenu = false }) { Text(L.t("إلغاء", "Cancel")) } },
+            )
             GlowButton(L.t("باقات مجانية", "Free packages"), Icons.Filled.Add, Glow.Green) { showFree = true }
             if (!hide) BackupButtons(vm)
             GlowButton(L.t("الإعدادات", "Settings"), Icons.Filled.Settings, Glow.Blue) { vm.push(Screen.Settings) }
