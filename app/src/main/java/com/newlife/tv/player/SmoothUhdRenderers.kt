@@ -6,6 +6,9 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -17,7 +20,21 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
  * (like Vimu / MyTV): the picture keeps moving and catches up by itself.
  */
 @OptIn(UnstableApi::class)
-class SmoothUhdRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
+class SmoothUhdRenderers(ctx: Context, private val smooth: Boolean = true, private val pcmOnly: Boolean = false) : DefaultRenderersFactory(ctx) {
+    /**
+     * pcmOnly: the sound is decoded by the box and sent as normal PCM, never "as is" (bitstream)
+     * to the TV / soundbar. Used after ERROR_CODE_AUDIO_TRACK_INIT_FAILED (Dolby E-AC3 bitstream refused).
+     */
+    @Suppress("DEPRECATION")
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
+        if (!pcmOnly) return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+        return DefaultAudioSink.Builder(context)
+            .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .build()
+    }
+
     override fun buildVideoRenderers(
         context: Context,
         extensionRendererMode: Int,
@@ -31,6 +48,7 @@ class SmoothUhdRenderers(ctx: Context) : DefaultRenderersFactory(ctx) {
         val before = out.size
         super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
             eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+        if (!smooth) return
         for (i in before until out.size) {
             if (out[i].javaClass == MediaCodecVideoRenderer::class.java) {
                 out[i] = LateTolerantVideoRenderer(context, getCodecAdapterFactory(), mediaCodecSelector,

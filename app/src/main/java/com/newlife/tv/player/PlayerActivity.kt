@@ -97,6 +97,8 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class PlayerActivity : ComponentActivity() {
 
     companion object {
+        /** the TV / soundbar refused Dolby bitstream once: ExoPlayer decodes the sound to PCM from then on */
+        @JvmStatic var pcmAudioNeeded = false
         /** Background thread closing the last VLC player (it holds the video decoder until done). */
         @Volatile var releasing: Thread? = null
         private const val EXTRA_REQ = "req"
@@ -640,6 +642,10 @@ class PlayerActivity : ComponentActivity() {
     private val liveEnds = ArrayList<Long>()
     /** ExoPlayer in tunneled mode (set after a black picture, or for 4K / 8K titles). */
     private var useTunnel = false
+    /** sound decoded on the box (no Dolby bitstream): kept until the app closes once needed */
+    private var pcmAudio: Boolean
+        get() = pcmAudioNeeded
+        set(v) { pcmAudioNeeded = v }
     private var externalTried = false
 
     private fun isUhdTitle(r: PlayRequest) =
@@ -1881,7 +1887,7 @@ class PlayerActivity : ComponentActivity() {
             else DefaultLoadControl.Builder()
                 .setBufferDurationsMs(minBuf, maxOf(minBuf * 2, 50_000), 1500, minOf(3000, minBuf))
                 .build()
-            val renderers = (if (uhd) SmoothUhdRenderers(this@PlayerActivity) else DefaultRenderersFactory(this@PlayerActivity))
+            val renderers = (if (uhd || pcmAudio) SmoothUhdRenderers(this@PlayerActivity, smooth = uhd, pcmOnly = pcmAudio) else DefaultRenderersFactory(this@PlayerActivity))
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
             // Tunneled video (decoder -> screen directly, like Vimu): needed on many Allwinner boxes for 4K / 8K
@@ -1915,6 +1921,17 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    // the TV / soundbar refused the Dolby sound sent "as is": decode it on the box (PCM) and
+                    // start ExoPlayer again, instead of going to VLC (black / broken 4K picture there)
+                    if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && !pcmAudio) {
+                        pcmAudio = true
+                        val r0 = req
+                        com.newlife.tv.data.ErrorLog.log("player", "Audio bitstream refused -> PCM", r0?.title ?: "")
+                        showOsd(L.t("🔊 تحويل الصوت إلى PCM…", "🔊 Switching sound to PCM…"))
+                        engine?.release(); engine = null
+                        lifecycleScope.launch { delay(1200); if (!isFinishing && r0 != null && req === r0) startPlayback(r0, ENGINE_EXO) }
+                        return
+                    }
                     if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                         player.seekToDefaultPosition(); player.prepare(); return
                     }
@@ -1937,10 +1954,12 @@ class PlayerActivity : ComponentActivity() {
                             tooBig(f.width, f.height, f.sampleMimeType ?: "")
                         }
                     }
+                    // "not listed by the device" (EXCEEDS_CAPABILITIES, e.g. HEVC 10-bit on Allwinner) still plays:
+                    // the Doctor channel test shows its picture. Only a real "no decoder" goes to VLC.
                     // Audio or video present but no decoder for it (e.g. AC3 on some devices) -> let VLC try.
                     val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                     val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
-                    if ((audio.isNotEmpty() && audio.none { it.isSupported }) || (video.isNotEmpty() && video.none { it.isSupported })) {
+                    if ((audio.isNotEmpty() && audio.none { it.isSupported(true) }) || (video.isNotEmpty() && video.none { it.isSupported(true) })) {
                         onEngineError(L.t("صيغة الصوت/الصورة غير مدعومة في ExoPlayer", "Audio/video codec not supported by ExoPlayer"), false)
                     }
                 }
