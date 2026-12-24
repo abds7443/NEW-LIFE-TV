@@ -168,7 +168,9 @@ class MultiViewActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_CHANNEL_DOWN -> { zapTile(-1); return true }
             }
         }
-        return super.dispatchKeyEvent(event)
+        return try { super.dispatchKeyEvent(event) } catch (e: IllegalStateException) {
+            if (e.message?.contains("focus", ignoreCase = true) == true) true else throw e
+        }
     }
 
     // ------------------------------------------------------------------ channel choice

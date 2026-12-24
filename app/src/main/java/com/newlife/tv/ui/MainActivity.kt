@@ -33,6 +33,16 @@ import com.newlife.tv.data.ProfileStore
 class MainActivity : FragmentActivity() {
     private val vm: MainViewModel by viewModels()
 
+    /**
+     * Compose bug on some TV boxes: a remote key pressed while a screen / dialog is changing throws
+     * "Dispatching key event while focus system is invalidated" and closed the app.
+     * The key is simply ignored instead (the next press works normally).
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        try { super.dispatchKeyEvent(event) } catch (e: IllegalStateException) {
+            if (e.message?.contains("focus", ignoreCase = true) == true) true else throw e
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ProfileStore.init(this)
