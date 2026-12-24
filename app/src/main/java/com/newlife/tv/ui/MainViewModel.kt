@@ -171,6 +171,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Runs once after the next successful connection (used when a favourite belongs to another server). */
     private var afterConnect: (() -> Unit)? = null
 
+    /** Bottom bar of the start screen: log in to [profile] and open [s] (Live TV, Movies…). */
+    fun connectThenOpen(profile: Profile, s: Section) {
+        if (activeProfile?.id == profile.id && provider != null) { push(Screen.Home); enterSection(s); return }
+        afterConnect = { enterSection(s) }
+        connect(profile)
+    }
+
     fun cancelConnect() {
         connectJob?.cancel()
         connecting = false

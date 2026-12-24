@@ -28,6 +28,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.PhonelinkRing
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Backup
@@ -231,7 +247,7 @@ private fun qrBitmap(text: String, size: Int): android.graphics.Bitmap? = runCat
 
 /** Picks a TXT / M3U / M3U8 file (device, memory card or USB) and adds what it contains. */
 @Composable
-fun ImportFileButton(vm: MainViewModel, mac: String = "") {
+fun ImportFileButton(vm: MainViewModel, mac: String = "", modern: Boolean = false) {
     val ctx = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -243,9 +259,9 @@ fun ImportFileButton(vm: MainViewModel, mac: String = "") {
             vm.importFile(uri, name, mac)
         }
     }
-    NButton(L.t("📄 استيراد ملف TXT / M3U", "📄 Import TXT / M3U file")) {
-        runCatching { picker.launch(arrayOf("text/plain", "audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "*/*")) }
-    }
+    val types = arrayOf("text/plain", "audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/octet-stream", "*/*")
+    if (modern) GlowButton(L.t("استيراد ملف TXT / M3U", "Import TXT / M3U file"), Icons.Filled.Description, Glow.Blue, chevron = true) { runCatching { picker.launch(types) } }
+    else NButton(L.t("📄 استيراد ملف TXT / M3U", "📄 Import TXT / M3U file")) { runCatching { picker.launch(types) } }
 }
 
 /** Paste one or many links: Xtream, portal + MAC, M3U — each line becomes a server. */
@@ -338,42 +354,34 @@ fun ProfilesScreen(vm: MainViewModel) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(20_000); now = System.currentTimeMillis() } }
 
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("NEW LIFE ", fontSize = 32.sp, fontWeight = FontWeight.Black, color = Color.White)
-                    Text("TV", fontSize = 32.sp, fontWeight = FontWeight.Black, color = Palette.Gold)
-                }
-                Text(L.t("اشتراكاتك — اختر اشتراكاً لتسجيل الدخول", "Your subscriptions — pick one to log in"), color = Palette.Text2)
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(L.hm(now), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Palette.Text2)
-                Text(L.fullDate(now), fontSize = 12.sp, color = Palette.Text2)
-            }
-        }
-        Spacer(Modifier.height(12.dp))
+    Column(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF050B22), Color(0xFF0A1A4A), Color(0xFF050B22))))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        ModernHeader(now, L.t("اشتراكاتك — اختر اشتراكاً لتسجيل الدخول", "Your subscriptions – pick one to log in"))
+        Spacer(Modifier.height(10.dp))
         // Buttons wrap onto several lines so every one is visible on phones in portrait.
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!hide) NButton(L.t("إضافة اشتراك", "Add subscription"), Icons.Filled.Add, primary = true) { vm.push(Screen.Edit(null)) }
-            NButton(L.t("⚡ إضافة سريعة (لصق روابط)", "⚡ Quick add (paste links)"), primary = hide) { vm.quickAddOpen = true }
-            ImportFileButton(vm)
-            NButton(L.t("📲 استقبال من الموبايل", "📲 Receive from phone")) { vm.receiveOpen = true }
-            NButton(L.t("🩺 تقرير الطبيب", "🩺 Doctor report")) { vm.push(Screen.Doctor) }
+            if (!hide) GlowButton(L.t("إضافة اشتراك", "Add subscription"), Icons.Filled.Add, Glow.Gold, textColor = Color(0xFF1A1300), chevron = true) { vm.push(Screen.Edit(null)) }
+            GlowButton(L.t("إضافة سريعة (لصق روابط)", "Quick add (paste links)"), Icons.Filled.Bolt, Glow.Gold, textColor = Color(0xFF1A1300), chevron = true) { vm.quickAddOpen = true }
+            ImportFileButton(vm, modern = true)
+            GlowButton(L.t("استقبال من الموبايل", "Receive from phone"), Icons.Filled.PhonelinkRing, Glow.Blue, chevron = true) { vm.receiveOpen = true }
+            GlowButton(L.t("تقرير الطبيب", "Doctor report"), Icons.Filled.HealthAndSafety, Glow.Blue, chevron = true) { vm.push(Screen.Doctor) }
             val exitCtx = LocalContext.current
-            NButton(L.t("⏻ خروج (Exit)", "⏻ Exit"), danger = true) { exitApp(vm, exitCtx) }
+            GlowButton(L.t("خروج", "Exit"), Icons.Filled.ExitToApp, Glow.Red) { exitApp(vm, exitCtx) }
             val prog = vm.serversProgress
-            if (prog == null) NButton(L.t("🩺 فحص السيرفرات", "🩺 Check servers")) { vm.checkServers() }
-            else NButton(L.t("⏹ إيقاف الفحص ${prog.first}/${prog.second}", "⏹ Stop check ${prog.first}/${prog.second}")) { vm.cancelServersCheck() }
+            if (prog == null) GlowButton(L.t("فحص السيرفرات", "Check servers"), Icons.Filled.NetworkCheck, Glow.Blue) { vm.checkServers() }
+            else GlowButton(L.t("⏹ إيقاف الفحص ${prog.first}/${prog.second}", "⏹ Stop check ${prog.first}/${prog.second}"), null, Glow.Red) { vm.cancelServersCheck() }
             val dead = vm.deadServers()
-            if (dead.isNotEmpty()) NButton(L.t("🗑 حذف المتوقفة (${dead.size})", "🗑 Delete dead (${dead.size})"), danger = true) { vm.confirmDeleteDead = true }
+            if (dead.isNotEmpty()) GlowButton(L.t("حذف المتوقفة (${dead.size})", "Delete dead (${dead.size})"), Icons.Filled.Delete, Glow.Red) { vm.confirmDeleteDead = true }
             if (vm.isAllServers)
-                NButton(L.t("⏹ إيقاف كل السيرفرات", "⏹ Stop all servers"), danger = true) { vm.stopAllServers() }
+                GlowButton(L.t("إيقاف كل السيرفرات", "Stop all servers"), Icons.Filled.Stop, Glow.Red) { vm.stopAllServers() }
             else if (ProfileStore.profiles.collectAsState().value.size > 1)
-                NButton(L.t("🌐 تشغيل كل السيرفرات معاً", "🌐 All servers together"), primary = true) { vm.connectAllServers() }
+                GlowButton(L.t("كل السيرفرات معاً", "All servers together"), Icons.Filled.Dns, Glow.Blue, chevron = true) { vm.connectAllServers() }
             val fileCtx = LocalContext.current
             val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -387,18 +395,19 @@ fun ProfilesScreen(vm: MainViewModel) {
                     vm.playLocal(fileCtx, uri, name)
                 }
             }
-            NButton(L.t("📁 تشغيل ملف من الجهاز / USB", "📁 Play a file (device / USB)")) {
+            GlowButton(L.t("تشغيل ملف (الجهاز / USB)", "Play a file (device / USB)"), Icons.Filled.PlayArrow, Glow.Purple) {
                 runCatching { pickFile.launch(arrayOf("video/*", "audio/*", "application/octet-stream", "*/*")) }
             }
-            NButton(L.t("باقات مجانية", "Free packages"), Icons.Filled.Add) { showFree = true }
+            GlowButton(L.t("صوري وفيديوهاتي", "My photos & videos"), Icons.Filled.PhotoLibrary, Glow.Purple) { vm.push(Screen.Gallery) }
+            GlowButton(L.t("باقات مجانية", "Free packages"), Icons.Filled.Add, Glow.Green) { showFree = true }
             if (!hide) BackupButtons(vm)
-            NButton(L.t("الإعدادات", "Settings"), Icons.Filled.Settings) { vm.push(Screen.Settings) }
+            GlowButton(L.t("الإعدادات", "Settings"), Icons.Filled.Settings, Glow.Blue) { vm.push(Screen.Settings) }
             val mvCtx = LocalContext.current
-            NButton(L.t("▦ شاشات متعددة", "▦ Multi-view")) { vm.openMultiView(mvCtx) }
-            NButton(L.t("🌿 استرخاء", "🌿 Relax")) { vm.push(Screen.Relax(sleep = false)) }
-            NButton(L.t("🌙 النوم العميق", "🌙 Deep sleep")) { vm.push(Screen.Relax(sleep = true)) }
-            NButton(if (hide) "B" else "A", Icons.Filled.AdminPanelSettings) { vm.toggleAdminMode() }
-            NButton(if (L.arabic) "English" else "العربية") { ProfileStore.updateSettings { it.copy(arabic = !it.arabic) } }
+            GlowButton(L.t("شاشات متعددة", "Multi-view"), Icons.Filled.GridView, Glow.Blue) { vm.openMultiView(mvCtx) }
+            GlowButton(L.t("استرخاء", "Relax"), Icons.Filled.Spa, Glow.Green) { vm.push(Screen.Relax(sleep = false)) }
+            GlowButton(L.t("النوم العميق", "Deep sleep"), Icons.Filled.Bedtime, Glow.Night) { vm.push(Screen.Relax(sleep = true)) }
+            GlowButton(if (hide) "B" else "A", Icons.Filled.AdminPanelSettings, Glow.Night) { vm.toggleAdminMode() }
+            GlowButton(if (L.arabic) "English" else "عربي", Icons.Filled.Language, Glow.Night) { ProfileStore.updateSettings { it.copy(arabic = !it.arabic) } }
         }
         Spacer(Modifier.height(12.dp))
 
@@ -442,12 +451,24 @@ fun ProfilesScreen(vm: MainViewModel) {
                 }
             }
         } else {
-            LazyVerticalGrid(GridCells.Adaptive(330.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(profiles.sortedByDescending { it.lastUsed }) { p ->
-                    ProfileCard(p, vm, onDelete = { confirmDelete = p })
+            SectionTitle(L.t("اشتراكاتي", "My Subscriptions"))
+            val sorted = profiles.sortedByDescending { it.lastUsed }
+            LazyVerticalGrid(GridCells.Adaptive(420.dp), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(sorted.size) { i ->
+                    val p = sorted[i]
+                    ModernProfileCard(p, i, vm, hide, onDelete = { confirmDelete = p }) {
+                        if (!hide) {
+                            GlowButton(L.t("نسخ", "Duplicate"), Icons.Filled.ContentCopy, Glow.Night, small = true) {
+                                ProfileStore.saveProfile(p.copy(id = java.util.UUID.randomUUID().toString(), nickname = p.displayName() + " (2)", lastUsed = 0))
+                            }
+                            if (p.type != ProfileType.ARCHIVE) GlowButton(L.t("تصدير", "Export"), Icons.Filled.Share, Glow.Night, small = true) { vm.exportProfile = p }
+                        }
+                    }
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        ModernBottomBar(vm)
     }
 
     if (showFree) FreePackagesDialog(vm) { showFree = false }
