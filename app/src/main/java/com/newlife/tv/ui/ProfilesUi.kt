@@ -502,8 +502,10 @@ private fun ProfileCard(p: Profile, vm: MainViewModel, onDelete: () -> Unit) {
             ProfileType.ARCHIVE -> "Internet Archive • " + L.t("ملكية عامة", "public domain")
         }
         if (detail.isNotBlank()) Text(detail, color = Palette.Text2, fontSize = 12.sp, maxLines = 1)
+        val knownExpiry = vm.serverStatus[p.id]?.expiry?.takeIf { it.isNotBlank() } ?: com.newlife.tv.data.ProfileStore.nameFor("expiry|" + p.id)
+        if (knownExpiry != null) Text(L.t("📅 ينتهي الاشتراك: ", "📅 Subscription ends: ") + knownExpiry, color = Palette.Gold, fontSize = 13.sp, maxLines = 1)
         vm.serverStatus[p.id]?.let { st ->
-            Text(st.message + if (st.expiry.isNotBlank()) L.t("  •  ينتهي: ", "  •  Expires: ") + st.expiry else "",
+            Text(st.message,
                 color = if (st.ok) Palette.Accent else Palette.Danger, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(10.dp))

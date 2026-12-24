@@ -116,6 +116,8 @@ fun SettingsContent(vm: MainViewModel) {
         ) { v -> update { it.copy(resizeMode = v) } }
 
         ChoiceRow(L.t("متابعة الأفلام والحلقات من حيث توقفت", "Resume movies and episodes where you stopped"), yesNo, s.resumePlayback) { v -> update { it.copy(resumePlayback = v) } }
+        ChoiceRow(L.t("عرض الأفلام والمسلسلات", "Show movies and series as"),
+            listOf("posters" to L.t("🖼 أيقونات (صور)", "🖼 Icons (pictures)"), "names" to L.t("📃 أسماء", "📃 Names")), s.vodView) { v -> update { it.copy(vodView = v) } }
         ChoiceRow(L.t("تبديل القنوات السريع (تجهيز القناة التالية مسبقاً)", "Fast zapping (prepare next channel in advance)"), yesNo, s.fastZap) { v -> update { it.copy(fastZap = v) } }
 
         // ---------------- look ----------------

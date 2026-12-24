@@ -654,12 +654,29 @@ private fun PosterGrid(vm: MainViewModel, list: List<MediaEntry>, key: String = 
     }
     Column(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) vm.zone = "list" }) {
     ListNavBar(gNav, grid = gState)
-    LazyVerticalGrid(GridCells.Adaptive(140.dp), Modifier.weight(1f).fillMaxWidth().padding(8.dp).then(gNav.keys), state = gState) {
-        itemsIndexed(list) { i, e ->
+    val namesView = ProfileStore.settings.collectAsState().value.vodView == "names"
+    val touch = touchUi()
+    // box / TV: small posters (about 12 on the screen); "names" setting: one name per line
+    LazyVerticalGrid(if (namesView) GridCells.Fixed(1) else GridCells.Adaptive(if (touch) 120.dp else 92.dp),
+        Modifier.weight(1f).fillMaxWidth().padding(6.dp).then(gNav.keys), state = gState) {
+        if (namesView) itemsIndexed(list) { i, e ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 1.dp).navItem(gNav, i).tvClick(onLongClick = { vm.itemMenu = e }, onFocus = { vm.editTarget = e }) {
+                    if (e.kind == ContentKind.SERIES) vm.openSeries(e) else vm.vodDialog = e
+                }.padding(horizontal = 8.dp, vertical = if (touch) 8.dp else 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${i + 1}", color = Palette.Text2, fontSize = 12.sp, modifier = Modifier.width(40.dp))
+                Text(e.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                if (e.year.isNotBlank()) Text(e.year, color = Palette.Text2, fontSize = 12.sp)
+                if (e.rating.isNotBlank() && e.rating != "0") Text("  ★ " + e.rating.take(3), color = Palette.Gold, fontSize = 12.sp)
+                if (vm.isFav(e)) Icon(Icons.Filled.Favorite, null, tint = Palette.Gold, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+            }
+        } else itemsIndexed(list) { i, e ->
             Column(
                 Modifier.padding(5.dp).navItem(gNav, i, wrap = false).tvClick(onLongClick = { vm.itemMenu = e }, onFocus = { vm.editTarget = e }) {
                     if (e.kind == ContentKind.SERIES) vm.openSeries(e) else vm.vodDialog = e
-                }.padding(5.dp)
+                }.padding(3.dp)
             ) {
                 Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Palette.Surface2)) {
                     Icon(if (e.kind == ContentKind.SERIES) Icons.Filled.VideoLibrary else Icons.Filled.Movie, null,
@@ -669,8 +686,8 @@ private fun PosterGrid(vm: MainViewModel, list: List<MediaEntry>, key: String = 
                     if (vm.isChLocked(e)) Box(Modifier.align(Alignment.TopStart).padding(4.dp)) { Badge("🔒", Palette.Gold) }
                     if (e.rating.isNotBlank() && e.rating != "0") Box(Modifier.align(Alignment.BottomStart).padding(4.dp)) { Badge("★ ${e.rating.take(3)}", Palette.Gold) }
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                Spacer(Modifier.height(2.dp))
+                Text(e.title, maxLines = if (touch) 2 else 1, overflow = TextOverflow.Ellipsis, fontSize = if (touch) 13.sp else 11.sp)
             }
         }
     }

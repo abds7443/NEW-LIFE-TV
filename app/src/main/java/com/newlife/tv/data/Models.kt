@@ -172,6 +172,8 @@ data class AppSettings(
     val playerInfoLine: Boolean = true,
     /** Picture brightness in the player: 0.3 … 1.0 (dims the picture), 1.0 = normal */
     val videoBrightness: Float = 1f,
+    /** Movies / series shown as "posters" (pictures) or "names" (list of names) */
+    val vodView: String = "posters",
 )
 
 /** Something being watched: used for "continue watching" (movies, episodes) and "recently watched" channels. */

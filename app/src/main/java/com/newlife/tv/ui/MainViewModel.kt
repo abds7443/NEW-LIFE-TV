@@ -95,6 +95,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var connectingName by mutableStateOf(""); private set
     var error by mutableStateOf<String?>(null)
     var account by mutableStateOf<AccountInfo?>(null); private set
+
+    /** Keeps the subscription end date of each server, shown on the server cards. */
+    private fun rememberExpiry(profileId: String, info: AccountInfo?) {
+        val exp = info?.fields?.firstOrNull { it.first == "تاريخ الانتهاء" || it.first.equals("Expiry", true) || it.first.contains("exp", true) }
+            ?.second?.substringBefore(' ')?.takeIf { it.isNotBlank() } ?: return
+        if (ProfileStore.nameFor("expiry|$profileId") != exp) ProfileStore.setName("expiry|$profileId", exp)
+    }
     var activeProfile by mutableStateOf<Profile?>(null); private set
     var toast by mutableStateOf<String?>(null)
     private var connectJob: Job? = null
@@ -142,6 +149,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ProviderPool.put(p)
                 activeProfile = profile
                 account = info
+                rememberExpiry(profile.id, info)
                 ProfileStore.touch(profile.id)
                 resetContent()
                 favKeys = favKeysFor(profile.id)
@@ -188,6 +196,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val prov = ProviderFactory.create(ctx, p)
                 account = prov.connect()
+                rememberExpiry(p.id, account)
                 Session.provider = prov
                 ProviderPool.put(prov)
                 resetContent()

@@ -378,6 +378,7 @@ class PlayerActivity : ComponentActivity() {
             showOsd(if (on) L.t("ℹ سطر المعلومات: يعمل", "ℹ Info line: on") else L.t("ℹ سطر المعلومات: مغلق", "ℹ Info line: off"))
         }
         add(L.t("⚙ المزيد", "⚙ More")) { moreDialog() }
+        buildVodBar(root)
         add(L.t("خيارات", "Options")) { optionsDialog() }
         add(L.t("الجودة", "Quality")) { engine?.tracks(0) }
         add(L.t("الصوت", "Audio")) { engine?.tracks(1) }
@@ -556,6 +557,7 @@ class PlayerActivity : ComponentActivity() {
         if (speed != 1f) engine?.setSpeed(speed)
         if (audioDelayMs != 0L) engine?.setAudioDelay(audioDelayMs)
         if (subDelayMs != 0L) engine?.setSubtitleDelay(subDelayMs)
+        if (!isLive) showOverlay()
         resumeIfSaved()
         rememberChannel()
         prefetchNeighbours()
@@ -629,9 +631,23 @@ class PlayerActivity : ComponentActivity() {
         if (!ProfileStore.settings.value.resumePlayback) return
         val saved = ProfileStore.findHistory(w.key) ?: return
         if (saved.position < 30_000 || (saved.duration > 0 && saved.position > saved.duration * 0.95)) return
-        engine?.seekTo(saved.position)
-        Toast.makeText(this, L.t("استئناف من ", "Resuming from ") + fmt(saved.position) +
-            L.t(" — للبدء من البداية: زر ⏮ البداية", " — to restart: ⏮ Start button"), Toast.LENGTH_LONG).show()
+        // watched before: ask — continue / from the start / exit
+        engine?.setPlaying(false)
+        val items = arrayOf(
+            L.t("▶ تكملة من ", "▶ Continue from ") + fmt(saved.position) + (if (saved.duration > 0) " / " + fmt(saved.duration) else ""),
+            L.t("⏮ العرض من البداية", "⏮ Play from the start"),
+            L.t("✖ خروج", "✖ Exit"),
+        )
+        AlertDialog.Builder(this).setTitle(req?.title ?: entry?.title ?: "")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> { engine?.seekTo(saved.position); engine?.setPlaying(true); showOverlay() }
+                    1 -> { engine?.seekTo(0); engine?.setPlaying(true); showOverlay() }
+                    else -> finish()
+                }
+            }
+            .setOnCancelListener { engine?.seekTo(saved.position); engine?.setPlaying(true) }
+            .show()
     }
 
     /** Remembers how far a movie / episode was watched (for "continue watching"). */
@@ -1378,23 +1394,30 @@ class PlayerActivity : ComponentActivity() {
     // ------------------------------------------------------------------ overlay
     private fun showOverlay() {
         if (inPip()) return
+        val wasShown = overlay.visibility == View.VISIBLE
         overlay.visibility = View.VISIBLE
         playButton?.text = if (engine?.isPlaying() == false) "▶" else "❚❚"
         updateInfo()
-        firstButton.requestFocus()
+        if (!isLive && ::vodBar.isInitialized) {
+            vodBar.visibility = View.VISIBLE
+            updateVodBar()
+            if (!wasShown) vodPlay.requestFocus()
+        } else firstButton.requestFocus()
         scheduleHide()
         tickJob?.cancel()
-        tickJob = lifecycleScope.launch { while (isActive) { delay(1000); updateInfo() } }
+        tickJob = lifecycleScope.launch { while (isActive) { delay(1000); updateInfo(); if (!isLive) updateVodBar() } }
     }
 
     private fun hideOverlay() {
         overlay.visibility = View.GONE
+        if (::vodBar.isInitialized) vodBar.visibility = View.GONE
         hideJob?.cancel(); tickJob?.cancel()
     }
 
     private fun scheduleHide() {
         hideJob?.cancel()
-        hideJob = lifecycleScope.launch { delay(7000); hideOverlay() }
+        // movies / episodes: the bar stays 20 s (OK shows it again)
+        hideJob = lifecycleScope.launch { delay(if (isLive) 7000 else 20_000); hideOverlay() }
     }
 
     // ------------------------------------------------------------------ zapping & keys
@@ -1789,6 +1812,76 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private lateinit var dimView: View
+
+    // ------------------------------------------------------------------ movie / episode bar (bottom)
+    private lateinit var vodBar: LinearLayout
+    private lateinit var vodPlay: Button
+    private lateinit var vodSeek: android.widget.SeekBar
+    private lateinit var vodTime: TextView
+    private var vodDragging = false
+
+    /** Bottom bar like YouTube: time line, ⏮ ⏪ ▶/❚❚ ⏩ ⏭ and exit. */
+    private fun buildVodBar(root: FrameLayout) {
+        vodBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xCC000000.toInt())
+            setPadding(dp(16), dp(6), dp(16), dp(10))
+            visibility = View.GONE
+        }
+        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        vodSeek = android.widget.SeekBar(this).apply {
+            max = 1000; keyProgressIncrement = 10
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.RED)
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.RED)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar, p: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val d = engine?.duration() ?: 0L
+                    if (d > 0) { engine?.seekTo(d * p / 1000); scheduleHide() }
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar) { vodDragging = true }
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar) { vodDragging = false }
+            })
+        }
+        vodTime = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; setPadding(dp(10), 0, 0, 0) }
+        line.addView(vodSeek, LinearLayout.LayoutParams(0, -2, 1f))
+        line.addView(vodTime)
+        vodBar.addView(line)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        fun b(label: String, action: () -> Unit): Button = Button(this).apply {
+            text = label; isAllCaps = false; textSize = 16f; setTextColor(Color.WHITE)
+            background = android.graphics.drawable.StateListDrawable().apply {
+                fun box(fill: Int, w: Int) = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(22).toFloat(); setColor(fill); if (w > 0) setStroke(w, 0xFFFFC107.toInt())
+                }
+                addState(intArrayOf(android.R.attr.state_focused), box(0x66FFD54F, dp(3)))
+                addState(intArrayOf(), box(0x33FFFFFF, 0))
+            }
+            setPadding(dp(16), dp(4), dp(16), dp(4))
+            setOnClickListener { scheduleHide(); action(); updateVodBar() }
+            row.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(5); marginEnd = dp(5) })
+        }
+        b("⏮") { engine?.seekTo(0) }
+        b("⏪ 30") { engine?.seekBy(-30_000) }
+        b("⏪ 10") { engine?.seekBy(-10_000) }
+        vodPlay = b("❚❚") { togglePlay() }
+        b("10 ⏩") { engine?.seekBy(10_000) }
+        b("30 ⏩") { engine?.seekBy(30_000) }
+        b(L.t("⏭ التالية", "⏭ Next")) { zap(+1) }
+        b(L.t("⏹ خروج", "⏹ Exit")) { finish() }
+        vodBar.addView(row)
+        root.addView(vodBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+    }
+
+    private fun updateVodBar() {
+        if (!::vodBar.isInitialized) return
+        val e = engine ?: return
+        val d = e.duration(); val p = e.position()
+        if (!vodDragging && d > 0) vodSeek.progress = (p * 1000 / d).toInt()
+        vodTime.text = fmt(p) + " / " + (if (d > 0) fmt(d) else "--:--") +
+            (if (d > 0) L.t("   متبقٍ ", "   left ") + fmt(d - p) else "")
+        vodPlay.text = if (e.isPlaying()) "❚❚" else "▶"
+    }
 
     /** Picture brightness 30 % … 100 % (remembered for every channel). */
     private fun setVideoBrightness(delta: Float) {
