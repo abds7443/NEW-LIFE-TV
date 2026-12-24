@@ -414,7 +414,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun newSession() {
         stopTimeshift()
-        retries = 0; forceHls = false; uaSearched = false; tried.clear(); altIndex = 0; altList = null
+        retries = 0; liveIoRetries = 0; forceHls = false; uaSearched = false; tried.clear(); altIndex = 0; altList = null
         errorDialog?.dismiss(); errorDialog = null
     }
 
@@ -642,6 +642,8 @@ class PlayerActivity : ComponentActivity() {
     private val liveEnds = ArrayList<Long>()
     /** ExoPlayer in tunneled mode (set after a black picture, or for 4K / 8K titles). */
     private var useTunnel = false
+    /** network reconnects of ExoPlayer for the current 4K channel (before trying VLC) */
+    private var liveIoRetries = 0
     /** sound decoded on the box (no Dolby bitstream): kept until the app closes once needed */
     private var pcmAudio: Boolean
         get() = pcmAudioNeeded
@@ -1930,6 +1932,17 @@ class PlayerActivity : ComponentActivity() {
                         showOsd(L.t("🔊 تحويل الصوت إلى PCM…", "🔊 Switching sound to PCM…"))
                         engine?.release(); engine = null
                         lifecycleScope.launch { delay(1200); if (!isFinishing && r0 != null && req === r0) startPlayback(r0, ENGINE_EXO) }
+                        return
+                    }
+                    // 4K channel cut by the network / server (IO_UNSPECIFIED…): reconnect ExoPlayer itself.
+                    // Going to VLC there gave black or broken pictures and left its old picture on screen.
+                    if (isLive && uhd && error.errorCode in 2000..2999 && liveIoRetries < 3) {
+                        liveIoRetries++
+                        val r0 = req
+                        showOsd(L.t("🔄 إعادة الاتصال ($liveIoRetries/3)…", "🔄 Reconnecting ($liveIoRetries/3)…"))
+                        engine?.release(); engine = null
+                        spinner.visibility = View.VISIBLE
+                        lifecycleScope.launch { delay(2000); if (!isFinishing && r0 != null && req === r0) startPlayback(r0, ENGINE_EXO) }
                         return
                     }
                     if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {

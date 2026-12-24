@@ -5,6 +5,9 @@ import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
@@ -30,9 +33,28 @@ class SmoothUhdRenderers(ctx: Context, private val smooth: Boolean = true, priva
         if (!pcmOnly) return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
         return DefaultAudioSink.Builder(context)
             .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-            .setEnableFloatOutput(enableFloatOutput)
+            // 5.1 / 7.1 decoded sound -> stereo: many boxes refuse a 6-channel PCM output too
+            .setAudioProcessors(arrayOf<AudioProcessor>(stereoDownmix()))
+            .setEnableFloatOutput(false)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .build()
+    }
+
+    /** Mixes 1…8 channels to 2 (5.1 order: FL FR C LFE BL BR, 7.1 adds SL SR). */
+    private fun stereoDownmix(): ChannelMixingAudioProcessor = ChannelMixingAudioProcessor().apply {
+        putChannelMixingMatrix(ChannelMixingMatrix.create(1, 2))
+        putChannelMixingMatrix(ChannelMixingMatrix.create(2, 2))
+        for (n in 3..8) {
+            val c = FloatArray(n * 2)
+            fun set(ch: Int, l: Float, r: Float) { if (ch < n) { c[ch * 2] = l; c[ch * 2 + 1] = r } }
+            when (n) {
+                6 -> { set(0, .41f, 0f); set(1, 0f, .41f); set(2, .29f, .29f); set(3, .1f, .1f); set(4, .29f, 0f); set(5, 0f, .29f) }
+                8 -> { set(0, .35f, 0f); set(1, 0f, .35f); set(2, .25f, .25f); set(3, .08f, .08f)
+                       set(4, .2f, 0f); set(5, 0f, .2f); set(6, .2f, 0f); set(7, 0f, .2f) }
+                else -> for (i in 0 until n) set(i, if (i % 2 == 0) 1.6f / n else .4f / n, if (i % 2 == 1) 1.6f / n else .4f / n)
+            }
+            putChannelMixingMatrix(ChannelMixingMatrix(n, 2, c))
+        }
     }
 
     override fun buildVideoRenderers(
