@@ -1023,12 +1023,12 @@ private fun FavoritesSection(vm: MainViewModel) {
     var favList by remember { mutableIntStateOf(0) }
     val all = remember(everything, favList) { everything.filter { it.list == favList } }
     val counts = remember(everything) { everything.groupingBy { it.list }.eachCount() }
+    var menu by remember { mutableStateOf<com.newlife.tv.data.Favorite?>(null) }
     Column(Modifier.fillMaxSize()) {
     Box(Modifier.padding(horizontal = 12.dp)) { FavListTabs(vm, favList, counts) { favList = it } }
     if (all.isEmpty()) { EmptyHint(L.t("هذه القائمة فارغة — اضغط مطولاً على أي قناة أو فيلم ← قوائم المفضلة", "This list is empty — long-press any channel or movie → Favorite lists")); return@Column }
     val servers = remember(all) { all.map { it.profileId }.distinct() }
     var server by remember { mutableStateOf<String?>(null) }
-    var menu by remember { mutableStateOf<com.newlife.tv.data.Favorite?>(null) }
     val list = remember(all, server) { if (server == null) all else all.filter { it.profileId == server } }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text(L.t("مفضلة كل السيرفرات — الأعلى/الأسفل في المشغل ينتقل بينها تلقائياً، وإذا تعطلت قناة يُجرَّب نفس الاسم في سيرفر آخر",
