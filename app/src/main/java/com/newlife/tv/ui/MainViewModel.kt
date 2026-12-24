@@ -228,6 +228,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ================================================================ content
+    /** OK on the main menu: open the section and put the yellow frame in its groups column. */
+    fun enterSection(s: Section) {
+        selectSection(s)
+        val k = s.kind
+        if (k != null && wideLayout && s != Section.GUIDE) {
+            contentFocusDone = contentFocus
+            val i = visibleCategories(k).indexOfFirst { it.id == selectedCat[k] }
+            pendingFocus[catsNavKey(k)] = i.coerceAtLeast(0)
+        } else if (s != Section.HOME) contentFocus++
+    }
+
     fun selectSection(s: Section) {
         if (s != Section.LIVE) stopPreview()
         section = s
@@ -996,6 +1007,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Increased to ask the rail / the content list to take the focus. */
     var railFocus by mutableStateOf(0)
     var contentFocus by mutableStateOf(0)
+    /** Last [contentFocus] request already carried out (a list opening later does not grab the focus again). */
+    var contentFocusDone = 0
     var switchOpen by mutableStateOf(false)
 
     fun catsNavKey(kind: ContentKind) = "cats|$kind|" + (activeProfile?.id ?: "")

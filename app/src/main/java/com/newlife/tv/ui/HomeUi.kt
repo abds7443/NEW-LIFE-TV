@@ -167,7 +167,7 @@ fun HomeScreen(vm: MainViewModel) {
     val wide = maxWidth - railWidth >= 1000.dp
     // groups column + channels column side by side whenever there is room (TV boxes at 1280x720 too)
     val twoColumns = maxWidth - railWidth >= 560.dp
-    vm.wideLayout = wide
+    vm.wideLayout = twoColumns
     CompositionLocalProvider(LocalWide provides wide, LocalRailCompact provides railCompact, LocalTwoColumns provides twoColumns) {
     Row(Modifier.fillMaxSize()) {
         // ---------------- navigation rail ----------------
@@ -176,22 +176,23 @@ fun HomeScreen(vm: MainViewModel) {
                 .onFocusChanged { if (it.hasFocus) vm.zone = "rail" }
                 .verticalScroll(rememberScrollState()).padding(horizontal = if (railCompact) 4.dp else 8.dp, vertical = 4.dp)
         ) {
-            val railExpiry = vm.account?.fields?.firstOrNull { it.first == L.t("تاريخ الانتهاء", "Expiry") }?.second?.substringBefore(' ')
             if (!railCompact) {
-                // small header at the very top: name, [server], expiry date
+                // small header at the very top: name, [server], time and date
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp)) {
                     Text("NEW LIFE ", fontWeight = FontWeight.Black, fontSize = 15.sp)
                     Text("TV", fontWeight = FontWeight.Black, fontSize = 15.sp, color = Palette.Gold)
                 }
                 Text("[ " + (vm.activeProfile?.displayName() ?: "") + " ]", color = Palette.Text2, fontSize = 11.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
-                if (railExpiry != null) Text(L.t("ينتهي: ", "Expires: ") + railExpiry, color = Palette.Gold, fontSize = 10.sp, maxLines = 1,
+                Text(L.hm(now), color = Palette.Gold, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 6.dp))
+                Text(L.fullDate(now), color = Palette.Text2, fontSize = 10.sp, maxLines = 1,
                     modifier = Modifier.padding(horizontal = 6.dp))
             } else Text("NL", fontWeight = FontWeight.Black, fontSize = 16.sp, color = Palette.Gold, modifier = Modifier.padding(6.dp))
             Spacer(Modifier.height(4.dp))
             val hideAdmin = adminHidden()
             Section.entries.filter { !(hideAdmin && it == Section.RECORDINGS) }.forEach { s ->
-                RailItem(sectionIcon(s), sectionLabel(s), vm.section == s, requestOn = if (vm.section == s) vm.railFocus else 0) { vm.selectSection(s) }
+                RailItem(sectionIcon(s), sectionLabel(s), vm.section == s, requestOn = if (vm.section == s) vm.railFocus else 0) { vm.enterSection(s) }
             }
             Spacer(Modifier.height(10.dp))
             val railCtx = LocalContext.current
@@ -230,16 +231,10 @@ fun HomeScreen(vm: MainViewModel) {
                         if (expiry != null) Text(L.t("ينتهي ", "Exp. ") + expiry, fontSize = 11.sp, color = Palette.Gold, maxLines = 1, softWrap = false)
                     }
                 }
-            } else {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(sectionLabel(vm.section), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(12.dp))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(L.hm(now), fontSize = 20.sp, color = Palette.Text2, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        Text(L.fullDate(now), fontSize = 11.sp, color = Palette.Text2, maxLines = 1, softWrap = false)
-                    }
-                }
+            } else if (vm.section.kind == null || vm.section == Section.GUIDE) {
+                // time and date are in the menu on the left now; the lists show their own column titles
+                Text(sectionLabel(vm.section), fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
             if (vm.loading || vm.connecting) LinearProgressIndicator(Modifier.fillMaxWidth())
             Box(Modifier.fillMaxSize()) {
@@ -324,7 +319,9 @@ private fun CategoryColumn(vm: MainViewModel, kind: ContentKind) {
     val navKey = vm.catsNavKey(kind)
     val state = rememberSavedList(vm, navKey)
     val nav = rememberListNav(vm, navKey, cats.size).also { it.list = state }
-    Column(Modifier.width(if (LocalWide.current) 230.dp else 200.dp).fillMaxHeight().background(Palette.Surface.copy(alpha = 0.5f)).onFocusChanged { if (it.hasFocus) vm.zone = "cats" }) {
+    Column(Modifier.width(if (LocalWide.current) 230.dp else 210.dp).fillMaxHeight().background(Palette.Surface.copy(alpha = 0.5f)).onFocusChanged { if (it.hasFocus) vm.zone = "cats" }) {
+    Text(L.t("📂 أسماء المجموعات", "📂 Group names") + "  (${cats.size})", color = Palette.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+        maxLines = 1, modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 2.dp))
     ListNavBar(nav, state)
     LazyColumn(Modifier.weight(1f).padding(6.dp).then(nav.keys), state = state) {
         itemsIndexed(cats) { i, c ->
@@ -332,10 +329,11 @@ private fun CategoryColumn(vm: MainViewModel, kind: ContentKind) {
                 (if (vm.isCatLocked(kind, c.id)) "🔒 " else "") + vm.catTitle(kind, c),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)
                     .navItem(nav, i)
-                    .tvClick(selected = c.id == sel, onLongClick = { vm.categoryMenu = kind to c }) { vm.openCategory(kind, c.id) }.padding(10.dp),
+                    .tvClick(selected = c.id == sel, onLongClick = { vm.categoryMenu = kind to c }) { vm.openCategory(kind, c.id) }
+                    .padding(horizontal = 10.dp, vertical = if (touchUi()) 10.dp else 6.dp),
                 color = if (c.id == sel) Palette.Sel else Color.White,
                 fontWeight = if (c.id == sel) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
+                maxLines = if (touchUi()) 2 else 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
             )
         }
     }
@@ -425,7 +423,7 @@ private fun LiveSection(vm: MainViewModel) {
     WithCategories(vm, ContentKind.LIVE) {
         Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
-            ListTools(vm, all.size, list.size, q, searchOpen, { searchOpen = !searchOpen; if (!searchOpen) q = "" }, { editOpen = true })
+            ListTools(vm, L.t("📺 أسماء القنوات", "📺 Channel names"), all.size, list.size, q, searchOpen, { searchOpen = !searchOpen; if (!searchOpen) q = "" }, { editOpen = true })
             if (searchOpen) QuickSearch(q, all.size, list.size) { q = it }
             if (vm.checkProgress != null) ChannelCheckBar(vm, list)
             if (editOpen) EditMenuDialog(vm, ContentKind.LIVE, list) { editOpen = false }
@@ -437,7 +435,10 @@ private fun LiveSection(vm: MainViewModel) {
                 it.indexOfNumber = { n -> list.indexOfFirst { e -> e.number == n }.takeIf { i -> i >= 0 } ?: (n - 1).takeIf { i -> i in list.indices } }
             }
             // OK on a group → the focus jumps into its channels (where you were last time)
-            LaunchedEffect(vm.contentFocus) { if (vm.contentFocus > 0) vm.pendingFocus[chKey] = (vm.focusIndex[chKey] ?: 0).coerceAtMost((list.size - 1).coerceAtLeast(0)) }
+            // only a NEW request (OK on a group), not the old one when this screen opens from the main menu
+            LaunchedEffect(vm.contentFocus, chKey) {
+                if (vm.contentFocus > vm.contentFocusDone) { vm.contentFocusDone = vm.contentFocus; vm.pendingFocus[chKey] = (vm.focusIndex[chKey] ?: 0).coerceAtMost((list.size - 1).coerceAtLeast(0)) }
+            }
             ListNavBar(chNav, chState)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (list.isEmpty() && !vm.loading) EmptyHint(L.t("لا توجد قنوات في هذه المجموعة", "No channels in this group"))
@@ -453,15 +454,15 @@ private fun LiveSection(vm: MainViewModel) {
                                     // 1st OK = preview on the right, 2nd OK = full screen
                                     vm.channelOk(ctx, e, list, wide)
                                 }
-                                .padding(8.dp),
+                                .padding(horizontal = 8.dp, vertical = if (touchUi()) 8.dp else 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(if (e.number > 0) "${e.number}" else "${i + 1}", color = Palette.Text2, fontSize = 12.sp,
                                 maxLines = 1, softWrap = false, modifier = Modifier.width(if (wide) 44.dp else 30.dp))
-                            Logo(e.logo, if (wide) 44.dp else 38.dp)
+                            Logo(e.logo, if (!touchUi()) 32.dp else if (wide) 44.dp else 38.dp)
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.sp,
+                                Text(e.title, maxLines = if (touchUi()) 2 else 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.sp,
                                     color = if (vm.preview?.first?.id == e.id) Palette.Sel else Color.White)
                                 if (nowProg != null) Text(nowProg.title, color = Palette.Text2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -631,7 +632,8 @@ private fun PosterSection(vm: MainViewModel, kind: ContentKind) {
     val list = remember(all, q) { if (q.isBlank()) all else all.filter { it.title.contains(q.trim(), ignoreCase = true) } }
     WithCategories(vm, kind) {
         Column(Modifier.fillMaxSize()) {
-            ListTools(vm, all.size, list.size, q, searchOpen, { searchOpen = !searchOpen; if (!searchOpen) q = "" }, { editOpen = true })
+            ListTools(vm, if (kind == ContentKind.SERIES) L.t("📺 أسماء المسلسلات", "📺 Series names") else L.t("🎬 أسماء الأفلام", "🎬 Movie names"),
+                all.size, list.size, q, searchOpen, { searchOpen = !searchOpen; if (!searchOpen) q = "" }, { editOpen = true })
             if (searchOpen) QuickSearch(q, all.size, list.size) { q = it }
             if (editOpen) EditMenuDialog(vm, kind, list) { editOpen = false }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -647,7 +649,9 @@ private fun PosterGrid(vm: MainViewModel, list: List<MediaEntry>, key: String = 
     val gKey = "grid|$key"
     val gState = rememberSavedGrid(vm, gKey)
     val gNav = rememberListNav(vm, gKey, list.size).also { it.grid = gState }
-    LaunchedEffect(vm.contentFocus) { if (vm.contentFocus > 0 && list.isNotEmpty()) vm.pendingFocus[gKey] = (vm.focusIndex[gKey] ?: 0).coerceAtMost(list.size - 1) }
+    LaunchedEffect(vm.contentFocus, gKey, list.isNotEmpty()) {
+        if (vm.contentFocus > vm.contentFocusDone && list.isNotEmpty()) { vm.contentFocusDone = vm.contentFocus; vm.pendingFocus[gKey] = (vm.focusIndex[gKey] ?: 0).coerceAtMost(list.size - 1) }
+    }
     Column(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) vm.zone = "list" }) {
     ListNavBar(gNav, grid = gState)
     LazyVerticalGrid(GridCells.Adaptive(140.dp), Modifier.weight(1f).fillMaxWidth().padding(8.dp).then(gNav.keys), state = gState) {

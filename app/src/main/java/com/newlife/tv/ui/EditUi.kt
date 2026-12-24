@@ -42,9 +42,10 @@ import com.newlife.tv.net.IptvProvider
 
 /** Small bar above a list: 🔍 (shows / hides the search box) and ✏️ Edit (all the editing tools in one place). */
 @Composable
-fun ListTools(vm: MainViewModel, total: Int, shown: Int, q: String, searchOpen: Boolean, onSearch: () -> Unit, onEdit: () -> Unit) {
+fun ListTools(vm: MainViewModel, title: String, total: Int, shown: Int, q: String, searchOpen: Boolean, onSearch: () -> Unit, onEdit: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, color = Palette.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
         NButton(if (searchOpen) L.t("✖ إغلاق البحث", "✖ Close search") else L.t("بحث", "Search"), Icons.Filled.Search) { onSearch() }
         NButton(L.t("تعديل", "Edit"), Icons.Filled.Edit) { onEdit() }
         Spacer(Modifier.weight(1f))

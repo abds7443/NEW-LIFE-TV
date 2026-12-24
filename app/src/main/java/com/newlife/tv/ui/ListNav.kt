@@ -168,10 +168,22 @@ fun Modifier.navItem(nav: ListNav, index: Int, wrap: Boolean = true, pageLeftRig
         }
 }
 
+/** True on phones / tablets (touch); false on Android boxes and TVs driven by a remote. */
+@Composable
+fun touchUi(): Boolean {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val mode = com.newlife.tv.data.ProfileStore.settings.value.deviceMode
+    return remember(mode) {
+        val m = if (mode == "auto" || mode.isBlank()) com.newlife.tv.player.DeviceProfile.detect(ctx) else mode
+        m == com.newlife.tv.player.DeviceProfile.MOBILE
+    }
+}
+
 /** ⏮ Start • ⏪ Page • ◉ Middle • Page ⏩ • End ⏭  and "position / total". */
 @Composable
 fun ListNavBar(nav: ListNav, state: LazyListState? = null, grid: LazyGridState? = null) {
-    if (nav.count < 12) return
+    // box / TV: the remote does it (◄ ► = one page, CH± too) — the buttons only on touch screens
+    if (nav.count < 12 || !touchUi()) return
     val pos by remember(state, grid) {
         derivedStateOf { (state?.firstVisibleItemIndex ?: grid?.firstVisibleItemIndex ?: 0) + 1 }
     }
