@@ -253,17 +253,18 @@ fun CategoryMenuDialog(vm: MainViewModel) {
 
 /** "Select categories you want to hide" with LIVE / VOD / SERIES tabs. */
 @Composable
-fun HideCategoriesDialog(vm: MainViewModel, onClose: () -> Unit) {
+fun HideCategoriesDialog(vm: MainViewModel, lockMode: Boolean = false, onClose: () -> Unit) {
     var kind by remember { mutableStateOf(ContentKind.LIVE) }
     LaunchedEffect(kind) { vm.ensureCategories(kind) }
     val cats = vm.categories[kind].orEmpty().filter { it.id != IptvProvider.ALL }
     var selected by remember(kind, cats.size) {
-        mutableStateOf(cats.filter { vm.isCatHidden(kind, it.id) }.map { it.id }.toSet())
+        mutableStateOf(cats.filter { if (lockMode) vm.isCatLocked(kind, it.id) else vm.isCatHidden(kind, it.id) }.map { it.id }.toSet())
     }
     var q by remember(kind) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(L.t("اختر الباقات التي تريد إخفاءها", "Select categories you want to hide")) },
+        title = { Text(if (lockMode) L.t("🔒 اختر المجموعات التي تريد قفلها", "🔒 Select the groups you want to lock")
+                       else L.t("اختر الباقات التي تريد إخفاءها", "Select categories you want to hide")) },
         text = {
             Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -273,7 +274,7 @@ fun HideCategoriesDialog(vm: MainViewModel, onClose: () -> Unit) {
                     }
                 }
                 Field(L.t("بحث", "Search"), q, Modifier.fillMaxWidth()) { q = it }
-                Text("${selected.size} / ${cats.size} " + L.t("مخفية", "hidden"), color = Palette.Text2, fontSize = 12.sp)
+                Text("${selected.size} / ${cats.size} " + if (lockMode) L.t("مقفلة", "locked") else L.t("مخفية", "hidden"), color = Palette.Text2, fontSize = 12.sp)
                 val shown = if (q.isBlank()) cats else cats.filter { it.title.contains(q.trim(), true) }
                 if (cats.isEmpty()) Text(L.t("جارٍ التحميل… (يجب تسجيل الدخول لاشتراك)", "Loading… (log in to a subscription first)"), color = Palette.Text2)
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
@@ -284,7 +285,7 @@ fun HideCategoriesDialog(vm: MainViewModel, onClose: () -> Unit) {
                                 .tvClick { selected = if (on) selected - c.id else selected + c.id }.padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(c.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text((if (lockMode && c.id in selected) "🔒 " else "") + vm.catTitle(kind, c), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Checkbox(checked = on, onCheckedChange = { selected = if (on) selected - c.id else selected + c.id },
                                 colors = CheckboxDefaults.colors(checkedColor = Palette.Accent))
                         }
@@ -294,8 +295,85 @@ fun HideCategoriesDialog(vm: MainViewModel, onClose: () -> Unit) {
         },
         confirmButton = {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                NButton(L.t("نعم", "YES"), primary = true) { vm.setHiddenCategories(kind, selected); onClose() }
+                NButton(L.t("نعم", "YES"), primary = true) { if (lockMode) vm.setLockedCategories(kind, selected) else vm.setHiddenCategories(kind, selected); onClose() }
                 NButton(L.t("تحديد الكل", "SELECT ALL")) { selected = if (selected.size == cats.size) emptySet() else cats.map { it.id }.toSet() }
+                NButton(L.t("إلغاء", "CANCEL")) { onClose() }
+            }
+        },
+    )
+}
+
+/** 🔒 Lock channels: choose a type and a group, tick the channels / movies to lock. */
+@Composable
+fun LockChannelsDialog(vm: MainViewModel, onClose: () -> Unit) {
+    var kind by remember { mutableStateOf(ContentKind.LIVE) }
+    LaunchedEffect(kind) { vm.ensureCategories(kind) }
+    val cats = vm.categories[kind].orEmpty()
+    var cat by remember(kind) { mutableStateOf<com.newlife.tv.data.Category?>(null) }
+    var items by remember(kind, cat) { mutableStateOf<List<com.newlife.tv.data.MediaEntry>?>(null) }
+    var selected by remember(kind, cat) { mutableStateOf<Set<String>>(emptySet()) }
+    var q by remember(kind, cat) { mutableStateOf("") }
+    LaunchedEffect(kind, cat) {
+        val c = cat ?: return@LaunchedEffect
+        val list = vm.entriesForLock(kind, c.id)
+        items = list
+        selected = list.filter { vm.isEntryLockedOnly(it) }.map { it.id }.toSet()
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (cat == null) L.t("🔒 قفل القنوات — اختر المجموعة", "🔒 Lock channels — choose the group")
+                       else "🔒 " + vm.catTitle(kind, cat!!)) },
+        text = {
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ContentKind.entries.forEach { k ->
+                        FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(kindLabel(k)) },
+                            modifier = Modifier.focusRing(RoundedCornerShape(8.dp)))
+                    }
+                }
+                Field(L.t("بحث", "Search"), q, Modifier.fillMaxWidth()) { q = it }
+                val c = cat
+                if (c == null) {
+                    if (cats.isEmpty()) Text(L.t("جارٍ التحميل… (يجب تسجيل الدخول لاشتراك)", "Loading… (log in to a subscription first)"), color = Palette.Text2)
+                    val shown = if (q.isBlank()) cats else cats.filter { vm.catTitle(kind, it).contains(q.trim(), true) }
+                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        items(shown) { g ->
+                            Text((if (vm.isCatLocked(kind, g.id)) "🔒 " else "📂 ") + vm.catTitle(kind, g),
+                                Modifier.fillMaxWidth().padding(vertical = 2.dp).tvClick { cat = g }.padding(10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                } else {
+                    val list = items
+                    if (list == null) Text(L.t("جارٍ التحميل…", "Loading…"), color = Palette.Text2)
+                    else {
+                        Text("${selected.size} / ${list.size} " + L.t("مقفلة", "locked"), color = Palette.Text2, fontSize = 12.sp)
+                        val shown = if (q.isBlank()) list else list.filter { it.title.contains(q.trim(), true) }
+                        LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                            items(shown) { e ->
+                                val on = e.id in selected
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(Palette.Surface2.copy(alpha = 0.4f))
+                                        .tvClick { selected = if (on) selected - e.id else selected + e.id }.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text((if (on) "🔒 " else "") + e.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Checkbox(checked = on, onCheckedChange = { selected = if (on) selected - e.id else selected + e.id },
+                                        colors = CheckboxDefaults.colors(checkedColor = Palette.Accent))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val list = items
+                if (cat != null && list != null) {
+                    NButton(L.t("حفظ", "SAVE"), primary = true) { vm.setLockedEntries(list, selected); onClose() }
+                    NButton(L.t("تحديد الكل", "SELECT ALL")) { selected = if (selected.size == list.size) emptySet() else list.map { it.id }.toSet() }
+                    NButton(L.t("مجموعة أخرى", "Other group")) { cat = null }
+                }
                 NButton(L.t("إلغاء", "CANCEL")) { onClose() }
             }
         },

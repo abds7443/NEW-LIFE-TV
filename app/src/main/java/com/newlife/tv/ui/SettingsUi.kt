@@ -318,6 +318,8 @@ fun SettingsContent(vm: MainViewModel, page: Int? = null) {
         )
         var changePin by remember { mutableStateOf(false) }
         var hideDialog by remember { mutableStateOf(false) }
+        var lockGroupsDialog by remember { mutableStateOf(false) }
+        var lockChannelsDialog by remember { mutableStateOf(false) }
         val ctx2 = androidx.compose.ui.platform.LocalContext.current
         val bio = remember { biometricAvailable(ctx2) }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -325,6 +327,14 @@ fun SettingsContent(vm: MainViewModel, page: Int? = null) {
             NButton(L.t("إخفاء الباقات", "Hide groups")) {
                 if (vm.activeProfile == null) vm.toast = L.t("سجّل الدخول إلى اشتراك أولاً", "Log in to a subscription first")
                 else vm.requireParental(L.t("إخفاء الباقات", "Hide groups")) { hideDialog = true }
+            }
+            NButton(L.t("🔒 قفل القنوات", "🔒 Lock channels")) {
+                if (vm.activeProfile == null) vm.toast = L.t("سجّل الدخول إلى اشتراك أولاً", "Log in to a subscription first")
+                else vm.requireParental(L.t("قفل القنوات", "Lock channels")) { lockChannelsDialog = true }
+            }
+            NButton(L.t("🔒 قفل المجموعات", "🔒 Lock groups")) {
+                if (vm.activeProfile == null) vm.toast = L.t("سجّل الدخول إلى اشتراك أولاً", "Log in to a subscription first")
+                else vm.requireParental(L.t("قفل المجموعات", "Lock groups")) { lockGroupsDialog = true }
             }
             NButton(L.t("إلغاء كل الأقفال", "Remove all locks")) { vm.clearAllLocks() }
         }
@@ -336,6 +346,8 @@ fun SettingsContent(vm: MainViewModel, page: Int? = null) {
         }
         if (changePin) ChangePinDialog(vm) { changePin = false }
         if (hideDialog) HideCategoriesDialog(vm) { hideDialog = false }
+        if (lockGroupsDialog) HideCategoriesDialog(vm, lockMode = true) { lockGroupsDialog = false }
+        if (lockChannelsDialog) LockChannelsDialog(vm) { lockChannelsDialog = false }
 
         }
         // ---------------- channel check ----------------

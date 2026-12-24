@@ -1346,6 +1346,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (selectedCat[kind] == c.id) selectCategory(kind, IptvProvider.ALL)
     }
 
+    /** "Lock groups" window: locks exactly the chosen groups of one content type. */
+    fun setLockedCategories(kind: ContentKind, lockedIds: Set<String>) {
+        categories[kind].orEmpty().filter { it.id != IptvProvider.ALL }.forEach { c ->
+            val k = catKey(kind, c.id)
+            val want = c.id in lockedIds
+            if (want != parental.locked.contains(k)) { ProfileStore.setLocked(k, want); if (want) unlocked -= k }
+        }
+        refreshParental()
+        toast = L.t("تم حفظ أقفال المجموعات (${lockedIds.size})", "Group locks saved (${lockedIds.size})")
+    }
+
+    /** Names of one group, for the "Lock channels" window. */
+    suspend fun entriesForLock(kind: ContentKind, catId: String): List<MediaEntry> =
+        runCatching { provider?.entries(kind, catId).orEmpty().map { named(it) } }.getOrDefault(emptyList())
+
+    fun isEntryLockedOnly(e: MediaEntry) = parental.locked.contains(ProfileStore.chKey(pid, e))
+
+    /** "Lock channels" window: locks exactly the ticked channels / movies of the shown list. */
+    fun setLockedEntries(list: List<MediaEntry>, lockedIds: Set<String>) {
+        list.forEach { e ->
+            val k = ProfileStore.chKey(pid, e)
+            val want = e.id in lockedIds
+            if (want != parental.locked.contains(k)) { ProfileStore.setLocked(k, want); if (want) unlocked -= k }
+        }
+        refreshParental()
+        toast = L.t("تم حفظ أقفال القنوات", "Channel locks saved")
+    }
+
     /** Applies the selection of the "hide groups" dialog for one content type. */
     fun setHiddenCategories(kind: ContentKind, hiddenIds: Set<String>) {
         val all = categories[kind].orEmpty().filter { it.id != IptvProvider.ALL }
