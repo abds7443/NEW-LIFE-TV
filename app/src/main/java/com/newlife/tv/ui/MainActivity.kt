@@ -144,10 +144,12 @@ fun AppRoot(vm: MainViewModel) {
                     Screen.Settings -> SettingsPage(vm)
                     is Screen.Relax -> RelaxScreen(vm, s.sleep)
                     Screen.Doctor -> DoctorScreen(vm)
+                    Screen.Gallery -> GalleryScreen(vm)
                 }
                 PinDialog(vm)
                 ItemMenuDialog(vm)
                 CategoryMenuDialog(vm)
+                EditDialogs(vm)
             }
         }
     }

@@ -110,6 +110,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.PhotoLibrary
 import java.io.File
 
 private fun sectionIcon(s: Section): ImageVector = when (s) {
@@ -149,6 +150,7 @@ fun adminHidden(): Boolean = ProfileStore.settings.collectAsState().value.adminH
 /** true on wide screens (tablet / big TV): side columns; false on phones and small TVs: compact pickers. */
 private val LocalWide = compositionLocalOf { true }
 private val LocalRailCompact = compositionLocalOf { false }
+private val LocalTwoColumns = compositionLocalOf { true }
 
 @Composable
 fun HomeScreen(vm: MainViewModel) {
@@ -163,24 +165,30 @@ fun HomeScreen(vm: MainViewModel) {
     val railCompact = maxWidth < 700.dp
     val railWidth = if (railCompact) 68.dp else 210.dp
     val wide = maxWidth - railWidth >= 1000.dp
+    // groups column + channels column side by side whenever there is room (TV boxes at 1280x720 too)
+    val twoColumns = maxWidth - railWidth >= 560.dp
     vm.wideLayout = wide
-    CompositionLocalProvider(LocalWide provides wide, LocalRailCompact provides railCompact) {
+    CompositionLocalProvider(LocalWide provides wide, LocalRailCompact provides railCompact, LocalTwoColumns provides twoColumns) {
     Row(Modifier.fillMaxSize()) {
         // ---------------- navigation rail ----------------
         Column(
             Modifier.width(railWidth).fillMaxHeight().background(Palette.Surface)
                 .onFocusChanged { if (it.hasFocus) vm.zone = "rail" }
-                .verticalScroll(rememberScrollState()).padding(if (railCompact) 4.dp else 10.dp)
+                .verticalScroll(rememberScrollState()).padding(horizontal = if (railCompact) 4.dp else 8.dp, vertical = 4.dp)
         ) {
+            val railExpiry = vm.account?.fields?.firstOrNull { it.first == L.t("تاريخ الانتهاء", "Expiry") }?.second?.substringBefore(' ')
             if (!railCompact) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(6.dp)) {
-                    Text("NEW LIFE ", fontWeight = FontWeight.Black, fontSize = 18.sp)
-                    Text("TV", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Palette.Gold)
+                // small header at the very top: name, [server], expiry date
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp)) {
+                    Text("NEW LIFE ", fontWeight = FontWeight.Black, fontSize = 15.sp)
+                    Text("TV", fontWeight = FontWeight.Black, fontSize = 15.sp, color = Palette.Gold)
                 }
-                Text(vm.activeProfile?.displayName() ?: "", color = Palette.Text2, fontSize = 12.sp, maxLines = 1,
+                Text("[ " + (vm.activeProfile?.displayName() ?: "") + " ]", color = Palette.Text2, fontSize = 11.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
-            } else Text("NL", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Palette.Gold, modifier = Modifier.padding(10.dp))
-            Spacer(Modifier.height(10.dp))
+                if (railExpiry != null) Text(L.t("ينتهي: ", "Expires: ") + railExpiry, color = Palette.Gold, fontSize = 10.sp, maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 6.dp))
+            } else Text("NL", fontWeight = FontWeight.Black, fontSize = 16.sp, color = Palette.Gold, modifier = Modifier.padding(6.dp))
+            Spacer(Modifier.height(4.dp))
             val hideAdmin = adminHidden()
             Section.entries.filter { !(hideAdmin && it == Section.RECORDINGS) }.forEach { s ->
                 RailItem(sectionIcon(s), sectionLabel(s), vm.section == s, requestOn = if (vm.section == s) vm.railFocus else 0) { vm.selectSection(s) }
@@ -194,6 +202,7 @@ fun HomeScreen(vm: MainViewModel) {
                 RailItem(Icons.Filled.Public, L.t("كل السيرفرات", "All servers"), false) { vm.connectAllServers() }
             RailItem(Icons.Filled.Spa, L.t("استرخاء", "Relax"), false) { vm.push(Screen.Relax(sleep = false)) }
             RailItem(Icons.Filled.Bedtime, L.t("النوم العميق", "Deep sleep"), false) { vm.push(Screen.Relax(sleep = true)) }
+            RailItem(Icons.Filled.PhotoLibrary, L.t("صوري وفيديوهاتي", "My photos & videos"), false) { vm.push(Screen.Gallery) }
             RailItem(Icons.Filled.Refresh, L.t("تحديث", "Refresh"), false) { vm.refresh() }
             RailItem(Icons.Filled.HealthAndSafety, L.t("🩺 تقرير الطبيب", "🩺 Doctor report"), false) { vm.push(Screen.Doctor) }
             RailItem(Icons.Filled.SwapHoriz, L.t("🔄 تبديل السيرفر (Switch)", "🔄 Switch server"), false) { vm.switchOpen = true }
@@ -225,7 +234,6 @@ fun HomeScreen(vm: MainViewModel) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(sectionLabel(vm.section), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (expiry != null) Badge(L.t("ينتهي: ", "Expires: ") + expiry, Palette.Gold)
                     Spacer(Modifier.width(12.dp))
                     Column(horizontalAlignment = Alignment.End) {
                         Text(L.hm(now), fontSize = 20.sp, color = Palette.Text2, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
@@ -300,10 +308,11 @@ private fun RailItem(icon: ImageVector, label: String, selected: Boolean, reques
         Modifier.fillMaxWidth().padding(vertical = 2.dp).focusRequester(req).tvClick(selected = selected, onClick = onClick).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, label, tint = if (selected) Palette.Accent else Palette.Text2, modifier = Modifier.size(22.dp))
+        Icon(icon, label, tint = if (selected) Palette.Sel else Palette.Text2, modifier = Modifier.size(22.dp))
         if (!LocalRailCompact.current) {
             Spacer(Modifier.width(10.dp))
-            Text(label, color = if (selected) Palette.Accent else Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, color = if (selected) Palette.Sel else Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
         }
     }
 }
@@ -315,16 +324,16 @@ private fun CategoryColumn(vm: MainViewModel, kind: ContentKind) {
     val navKey = vm.catsNavKey(kind)
     val state = rememberSavedList(vm, navKey)
     val nav = rememberListNav(vm, navKey, cats.size).also { it.list = state }
-    Column(Modifier.width(230.dp).fillMaxHeight().background(Palette.Surface.copy(alpha = 0.5f)).onFocusChanged { if (it.hasFocus) vm.zone = "cats" }) {
+    Column(Modifier.width(if (LocalWide.current) 230.dp else 200.dp).fillMaxHeight().background(Palette.Surface.copy(alpha = 0.5f)).onFocusChanged { if (it.hasFocus) vm.zone = "cats" }) {
     ListNavBar(nav, state)
     LazyColumn(Modifier.weight(1f).padding(6.dp).then(nav.keys), state = state) {
         itemsIndexed(cats) { i, c ->
             Text(
-                (if (vm.isCatLocked(kind, c.id)) "🔒 " else "") + c.title,
+                (if (vm.isCatLocked(kind, c.id)) "🔒 " else "") + vm.catTitle(kind, c),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)
                     .navItem(nav, i)
                     .tvClick(selected = c.id == sel, onLongClick = { vm.categoryMenu = kind to c }) { vm.openCategory(kind, c.id) }.padding(10.dp),
-                color = if (c.id == sel) Palette.Accent else Color.White,
+                color = if (c.id == sel) Palette.Sel else Color.White,
                 fontWeight = if (c.id == sel) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
             )
@@ -339,7 +348,7 @@ private fun CategoryPicker(vm: MainViewModel, kind: ContentKind) {
     val cats = vm.visibleCategories(kind)
     val sel = vm.selectedCat[kind]
     var open by remember { mutableStateOf(false) }
-    val current = cats.firstOrNull { it.id == sel }?.let { (if (vm.isCatLocked(kind, it.id)) "🔒 " else "") + it.title }
+    val current = cats.firstOrNull { it.id == sel }?.let { (if (vm.isCatLocked(kind, it.id)) "🔒 " else "") + vm.catTitle(kind, it) }
         ?: L.t("اختر مجموعة", "Choose a group")
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         NButton("📂  $current  ▾", modifier = Modifier.weight(1f, fill = false)) { open = true }
@@ -364,11 +373,11 @@ private fun CategoryPicker(vm: MainViewModel, kind: ContentKind) {
                     LazyColumn(Modifier.heightIn(max = 380.dp).padding(top = 6.dp).then(dNav.keys), state = dState) {
                         itemsIndexed(shown) { i, c ->
                             Text(
-                                (if (vm.isCatLocked(kind, c.id)) "🔒 " else "") + c.title,
+                                (if (vm.isCatLocked(kind, c.id)) "🔒 " else "") + vm.catTitle(kind, c),
                                 Modifier.fillMaxWidth().navItem(dNav, i).tvClick(selected = c.id == sel, onLongClick = { open = false; vm.categoryMenu = kind to c }) {
                                     open = false; vm.openCategory(kind, c.id)
                                 }.padding(10.dp),
-                                color = if (c.id == sel) Palette.Accent else Color.White,
+                                color = if (c.id == sel) Palette.Sel else Color.White,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -384,7 +393,7 @@ private fun CategoryPicker(vm: MainViewModel, kind: ContentKind) {
 /** Groups as a side column on wide screens, or as a picker button on top on phones / small TVs. */
 @Composable
 private fun WithCategories(vm: MainViewModel, kind: ContentKind, content: @Composable () -> Unit) {
-    if (LocalWide.current) {
+    if (LocalTwoColumns.current) {
         Row(Modifier.fillMaxSize()) {
             CategoryColumn(vm, kind)
             Box(Modifier.weight(1f).fillMaxHeight()) { content() }
@@ -410,12 +419,16 @@ private fun LiveSection(vm: MainViewModel) {
     val wide = LocalWide.current
     val all = if (vm.entriesKind == ContentKind.LIVE) vm.entries else emptyList()
     var q by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
+    var editOpen by remember { mutableStateOf(false) }
     val list = remember(all, q) { if (q.isBlank()) all else all.filter { it.title.contains(q.trim(), ignoreCase = true) } }
     WithCategories(vm, ContentKind.LIVE) {
         Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
-            QuickSearch(q, all.size, list.size) { q = it }
-            ChannelCheckBar(vm, list)
+            ListTools(vm, all.size, list.size, q, searchOpen, { searchOpen = !searchOpen; if (!searchOpen) q = "" }, { editOpen = true })
+            if (searchOpen) QuickSearch(q, all.size, list.size) { q = it }
+            if (vm.checkProgress != null) ChannelCheckBar(vm, list)
+            if (editOpen) EditMenuDialog(vm, ContentKind.LIVE, list) { editOpen = false }
             // each group remembers its scroll position and focused channel
             val chKey = "ch|" + (vm.activeProfile?.id ?: "") + "|" + vm.selectedCat[ContentKind.LIVE] + if (q.isBlank()) "" else "|q"
             val chState = rememberSavedList(vm, chKey)
@@ -448,7 +461,8 @@ private fun LiveSection(vm: MainViewModel) {
                             Logo(e.logo, if (wide) 44.dp else 38.dp)
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.sp,
+                                    color = if (vm.preview?.first?.id == e.id) Palette.Sel else Color.White)
                                 if (nowProg != null) Text(nowProg.title, color = Palette.Text2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (e.catchupDays > 0) Icon(Icons.Filled.History, null, tint = Palette.Text2, modifier = Modifier.size(16.dp))
@@ -492,7 +506,6 @@ private fun ChannelCheckBar(vm: MainViewModel, list: List<MediaEntry>) {
         FilterChip(selected = settings.deadChannelMode == "hide", onClick = { vm.setDeadMode("hide") },
             label = { Text(L.t("إخفاء المتوقفة", "Hide dead")) }, modifier = Modifier.focusRing(RoundedCornerShape(8.dp)))
     }
-    UnorganizeDialog(vm)
 }
 
 /** Confirmation for "star unorganized" (the saved check results are the only thing removed). */
@@ -613,10 +626,14 @@ private fun RecordNowButton(vm: MainViewModel, e: MediaEntry) {
 private fun PosterSection(vm: MainViewModel, kind: ContentKind) {
     val all = if (vm.entriesKind == kind) vm.entries else emptyList()
     var q by remember(kind) { mutableStateOf("") }
+    var searchOpen by remember(kind) { mutableStateOf(false) }
+    var editOpen by remember(kind) { mutableStateOf(false) }
     val list = remember(all, q) { if (q.isBlank()) all else all.filter { it.title.contains(q.trim(), ignoreCase = true) } }
     WithCategories(vm, kind) {
         Column(Modifier.fillMaxSize()) {
-            QuickSearch(q, all.size, list.size) { q = it }
+            ListTools(vm, all.size, list.size, q, searchOpen, { searchOpen = !searchOpen; if (!searchOpen) q = "" }, { editOpen = true })
+            if (searchOpen) QuickSearch(q, all.size, list.size) { q = it }
+            if (editOpen) EditMenuDialog(vm, kind, list) { editOpen = false }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (list.isEmpty() && !vm.loading) EmptyHint(L.t("لا يوجد محتوى", "Nothing here"))
                 PosterGrid(vm, list, kind.name + "|" + (vm.activeProfile?.id ?: "") + "|" + vm.selectedCat[kind] + if (q.isBlank()) "" else "|q")
@@ -636,7 +653,7 @@ private fun PosterGrid(vm: MainViewModel, list: List<MediaEntry>, key: String = 
     LazyVerticalGrid(GridCells.Adaptive(140.dp), Modifier.weight(1f).fillMaxWidth().padding(8.dp).then(gNav.keys), state = gState) {
         itemsIndexed(list) { i, e ->
             Column(
-                Modifier.padding(5.dp).navItem(gNav, i, wrap = false).tvClick(onLongClick = { vm.itemMenu = e }) {
+                Modifier.padding(5.dp).navItem(gNav, i, wrap = false).tvClick(onLongClick = { vm.itemMenu = e }, onFocus = { vm.editTarget = e }) {
                     if (e.kind == ContentKind.SERIES) vm.openSeries(e) else vm.vodDialog = e
                 }.padding(5.dp)
             ) {
@@ -1002,8 +1019,13 @@ private fun EntryRow(vm: MainViewModel, e: MediaEntry, list: List<MediaEntry>) {
 private fun FavoritesSection(vm: MainViewModel) {
     val ctx = LocalContext.current
     val favs by ProfileStore.favorites.collectAsState()
-    val all = remember(favs) { vm.allFavorites() }
-    if (all.isEmpty()) { EmptyHint(L.t("المفضلة فارغة — اضغط مطولاً على أي قناة أو فيلم لإضافته", "No favorites — long-press any channel or movie to add it")); return }
+    val everything = remember(favs) { vm.allFavorites() }
+    var favList by remember { mutableIntStateOf(0) }
+    val all = remember(everything, favList) { everything.filter { it.list == favList } }
+    val counts = remember(everything) { everything.groupingBy { it.list }.eachCount() }
+    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.padding(horizontal = 12.dp)) { FavListTabs(vm, favList, counts) { favList = it } }
+    if (all.isEmpty()) { EmptyHint(L.t("هذه القائمة فارغة — اضغط مطولاً على أي قناة أو فيلم ← قوائم المفضلة", "This list is empty — long-press any channel or movie → Favorite lists")); return@Column }
     val servers = remember(all) { all.map { it.profileId }.distinct() }
     var server by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf<com.newlife.tv.data.Favorite?>(null) }
@@ -1026,6 +1048,7 @@ private fun FavoritesSection(vm: MainViewModel) {
         LazyColumn(Modifier.fillMaxSize()) {
             items(list) { f -> FavRow(vm, f, all, servers.size > 1) { menu = f } }
         }
+    }
     }
     menu?.let { f ->
         val close = { menu = null }

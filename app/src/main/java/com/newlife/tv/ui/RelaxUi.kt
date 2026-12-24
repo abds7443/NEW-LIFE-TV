@@ -64,7 +64,12 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
 
-private enum class Scene { RAIN, SEA, FOREST, STREAM, FIRE, NIGHT, CLOUDS, SLEEP, MOON_CANDLE }
+private enum class Scene(val icon: String, val ar: String, val en: String) {
+    RAIN("🌧", "مطر", "Rain"), SEA("🌅", "بحر وغروب", "Sea sunset"), FOREST("🌲", "غابة", "Forest"),
+    STREAM("💧", "جدول", "Stream"), FIRE("🔥", "نار", "Fire"), NIGHT("🌌", "سماء الليل", "Night sky"),
+    CLOUDS("☁", "غيوم", "Clouds"), SLEEP("🌑", "ليل هادئ", "Quiet night"), MOON_CANDLE("🕯", "قمر وشمعة", "Moon & candle"),
+    MOON_LAKE("🌕", "بحيرة القمر", "Moon lake"), RAIN_NIGHT("☔", "مطر ليلي", "Night rain"),
+}
 
 private fun sceneFor(s: Sound?, sleep: Boolean): Scene = when (s) {
     Sound.RAIN -> Scene.RAIN
@@ -97,7 +102,11 @@ fun RelaxScreen(vm: MainViewModel, sleep: Boolean) {
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var breathing by remember { mutableStateOf(sleep) }
-    var timerMin by remember { mutableStateOf(if (sleep) 30 else 0) }
+    // works until the user stops it (no timer) unless a timer is chosen
+    var timerMin by remember { mutableStateOf(0) }
+    // scenery: null = follows the main sound; "auto" slideshow changes it every 2 minutes
+    var chosenScene by remember { mutableStateOf<Scene?>(if (sleep) Scene.MOON_LAKE else null) }
+    var slideshow by remember { mutableStateOf(false) }
     var endAt by remember { mutableLongStateOf(0L) }
     var dark by remember { mutableStateOf(false) }
     var brightness by remember { mutableFloatStateOf(if (sleep) 0.12f else -1f) }
@@ -147,7 +156,7 @@ fun RelaxScreen(vm: MainViewModel, sleep: Boolean) {
         while (true) withFrameNanos { value = (it - start) / 1e9f }
     }
     val main = levels.maxByOrNull { it.value }?.key
-    val scene = sceneFor(main, sleep)
+    val scene = if (slideshow) Scene.entries[((t / 120f).toInt()) % Scene.entries.size] else chosenScene ?: sceneFor(main, sleep)
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
@@ -203,7 +212,19 @@ fun RelaxScreen(vm: MainViewModel, sleep: Boolean) {
                             colors = SliderDefaults.colors(thumbColor = Palette.Gold, activeTrackColor = Palette.Accent))
                     }
                 }
-                Text(L.t("مؤقت الإيقاف (يخفت الصوت تدريجياً)", "Sleep timer (sound fades out)"), color = Palette.Text2, fontSize = 12.sp,
+                Text(L.t("المنظر (يعمل بدون إنترنت)", "Scenery (works offline)"), color = Palette.Text2, fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = slideshow, onClick = { lastTouch = System.currentTimeMillis(); slideshow = !slideshow },
+                        label = { Text(L.t("🔄 تغيير تلقائي", "🔄 Auto change")) }, modifier = Modifier.focusRing(RoundedCornerShape(8.dp)))
+                    FilterChip(selected = !slideshow && chosenScene == null, onClick = { slideshow = false; chosenScene = null },
+                        label = { Text(L.t("🎵 حسب الصوت", "🎵 Follows sound")) }, modifier = Modifier.focusRing(RoundedCornerShape(8.dp)))
+                    Scene.entries.forEach { sc ->
+                        FilterChip(selected = !slideshow && chosenScene == sc, onClick = { lastTouch = System.currentTimeMillis(); slideshow = false; chosenScene = sc },
+                            label = { Text(sc.icon + " " + L.t(sc.ar, sc.en)) }, modifier = Modifier.focusRing(RoundedCornerShape(8.dp)))
+                    }
+                }
+                Text(L.t("مؤقت الإيقاف (بدون = يبقى يعمل حتى تضغط خروج)", "Sleep timer (Off = keeps playing until you exit)"), color = Palette.Text2, fontSize = 12.sp,
                     modifier = Modifier.padding(top = 6.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(0, 15, 30, 45, 60, 90, 120).forEach { m ->
@@ -359,6 +380,8 @@ private fun DrawScope.drawScene(scene: Scene, t: Float) {
             }
         }
         Scene.MOON_CANDLE -> drawMoonCandle(t)
+        Scene.MOON_LAKE -> drawMoonLake(t)
+        Scene.RAIN_NIGHT -> drawRainNight(t)
         Scene.CLOUDS -> {
             sky(Color(0xFF4A6FA5), Color(0xFF9DB9E0), Color(0xFFDCE8F5))
             for (i in 0 until 8) {
@@ -368,6 +391,98 @@ private fun DrawScope.drawScene(scene: Scene, t: Float) {
                 for (k in 0 until 4) drawCircle(Color.White.copy(alpha = 0.55f), cw * (0.18f + 0.05f * k), Offset(x + k * cw * 0.22f, y - (k % 2) * 18f))
             }
         }
+    }
+}
+
+/** Full moon over a forest lake: moon path on the water, glowing blue flowers and fireflies. */
+private fun DrawScope.drawMoonLake(t: Float) {
+    val w = size.width; val hgt = size.height
+    sky(Color(0xFF02040C), Color(0xFF06122A), Color(0xFF0A1C33))
+    for (i in 0 until 120) {
+        val tw = 0.4f + 0.6f * sin(t * (0.3f + h(i, 3)) + i.toDouble()).toFloat()
+        drawCircle(Color.White.copy(alpha = 0.7f * tw), 0.8f + h(i, 4) * 1.4f, Offset(h(i) * w, h(i, 1) * hgt * 0.42f))
+    }
+    val moon = Offset(w * 0.5f, hgt * 0.17f)
+    drawCircle(Brush.radialGradient(listOf(Color(0x5582B1FF), Color.Transparent), moon, hgt * 0.16f), hgt * 0.16f, moon)
+    drawCircle(Color(0xFFE8F0FF), hgt * 0.045f, moon)
+    // clouds glowing around the moon
+    for (k in 0 until 6) {
+        val cx = w * (0.32f + k * 0.075f) + 10f * sin(t * 0.05f + k.toDouble()).toFloat()
+        drawCircle(Color(0x334A7BD0), hgt * (0.05f + 0.01f * (k % 3)), Offset(cx, hgt * (0.24f + 0.015f * (k % 2))))
+    }
+    // tree line on both sides
+    for (side in 0..1) for (i in 0 until 14) {
+        val x = if (side == 0) w * 0.02f * i * 1.6f else w - w * 0.02f * i * 1.6f
+        val top = hgt * (0.22f + 0.1f * h(i, side + 11))
+        val base = hgt * 0.5f
+        val path = Path().apply { moveTo(x, top); lineTo(x - w * 0.025f, base); lineTo(x + w * 0.025f, base); close() }
+        drawPath(path, Color(0xFF030A12))
+    }
+    drawRect(Color(0xFF030A12), Offset(0f, hgt * 0.47f), Size(w, hgt * 0.05f))
+    // lake
+    drawRect(Brush.verticalGradient(listOf(Color(0xFF061528), Color(0xFF020812)), startY = hgt * 0.52f, endY = hgt * 0.8f),
+        Offset(0f, hgt * 0.52f), Size(w, hgt * 0.28f))
+    for (i in 0 until 26) {   // moon path shimmering on the water
+        val y = hgt * (0.53f + i * 0.01f)
+        val len = w * (0.02f + 0.03f * h(i, 5)) * (1f + 0.4f * sin(t * 1.3f + i.toDouble()).toFloat())
+        drawLine(Color(0xAAD5E6FF).copy(alpha = 0.5f - i * 0.015f), Offset(w * 0.5f - len, y), Offset(w * 0.5f + len, y), strokeWidth = 2f)
+    }
+    // glowing shore
+    val shore = Path().apply {
+        moveTo(0f, hgt * 0.78f); var x = 0f
+        while (x <= w) { lineTo(x, hgt * 0.78f + 14f * sin(x / w * 9.0).toFloat()); x += 16f }
+    }
+    drawPath(shore, Color(0xFF3FD0FF).copy(alpha = 0.5f + 0.2f * sin(t * 0.8f)), style = Stroke(3f))
+    drawRect(Color(0xFF02060C), Offset(0f, hgt * 0.8f), Size(w, hgt * 0.2f))
+    // blue flowers and fireflies in the meadow
+    for (i in 0 until 70) {
+        val x = h(i, 20) * w; val y = hgt * (0.82f + 0.17f * h(i, 21))
+        val glow = 0.5f + 0.5f * sin(t * (0.6f + h(i, 22)) + i.toDouble()).toFloat()
+        drawCircle(Color(0xFF4FC3FF).copy(alpha = 0.25f * glow), 9f, Offset(x, y))
+        drawCircle(Color(0xFF8FE3FF).copy(alpha = 0.8f * glow), 2.6f, Offset(x, y))
+    }
+    for (i in 0 until 30) {
+        val x = (h(i, 30) * w + 30f * sin(t * 0.4f + i.toDouble()).toFloat())
+        val y = hgt * (0.55f + 0.35f * h(i, 31)) + 20f * sin(t * 0.6f + i * 2.0).toFloat()
+        drawCircle(Color(0xFFB3F5FF).copy(alpha = 0.6f * (0.5f + 0.5f * sin(t * 2f + i.toDouble()).toFloat())), 1.8f, Offset(x, y))
+    }
+}
+
+/** Rainy night: wet path between trees, a warm street lamp, rain lines and ripples. */
+private fun DrawScope.drawRainNight(t: Float) {
+    val w = size.width; val hgt = size.height
+    sky(Color(0xFF05080D), Color(0xFF0B1218), Color(0xFF101A1C))
+    // trees
+    for (i in 0 until 9) {
+        val cx = w * (0.05f + i * 0.115f); val cy = hgt * (0.35f + 0.08f * h(i, 2))
+        drawCircle(Color(0xFF0F2A1C), hgt * (0.13f + 0.04f * h(i, 3)), Offset(cx, cy))
+        drawRect(Color(0xFF080D0A), Offset(cx - 6f, cy), Size(12f, hgt * 0.35f))
+    }
+    // lamp with warm glow
+    val lamp = Offset(w * 0.72f, hgt * 0.3f)
+    drawRect(Color(0xFF1A1A1A), Offset(lamp.x - 4f, lamp.y), Size(8f, hgt * 0.45f))
+    drawCircle(Brush.radialGradient(listOf(Color(0x88FFC36B), Color.Transparent), lamp, hgt * 0.22f), hgt * 0.22f, lamp)
+    drawCircle(Color(0xFFFFE2A8), 9f, lamp)
+    // wet path reflecting the lamp
+    val path = Path().apply {
+        moveTo(w * 0.42f, hgt * 0.62f); lineTo(w * 0.58f, hgt * 0.62f); lineTo(w * 0.9f, hgt); lineTo(w * 0.1f, hgt); close()
+    }
+    drawPath(path, Brush.verticalGradient(listOf(Color(0xFF2A2F33), Color(0xFF3B3A35)), startY = hgt * 0.62f, endY = hgt))
+    drawRect(Color(0xFF0C1A12), Offset(0f, hgt * 0.62f), Size(w * 0.42f, hgt * 0.38f))
+    drawRect(Color(0xFF0C1A12), Offset(w * 0.58f, hgt * 0.62f), Size(w * 0.42f, hgt * 0.38f))
+    drawLine(Color(0x55FFC36B), Offset(w * 0.6f, hgt * 0.7f), Offset(w * 0.68f, hgt * 0.98f), strokeWidth = 16f)
+    // rain
+    for (i in 0 until 220) {
+        val speed = 0.7f + h(i, 1) * 0.6f
+        val x = h(i) * w
+        val y = ((h(i, 2) + t * speed) % 1f) * (hgt + 60f) - 30f
+        val nearLamp = kotlin.math.abs(x - lamp.x) < hgt * 0.2f && y < hgt * 0.55f
+        drawLine(if (nearLamp) Color(0x99FFE2A8) else Color(0x55B9D7FF), Offset(x, y), Offset(x - 4f, y + 22f + 16f * speed), strokeWidth = 1.4f)
+    }
+    for (i in 0 until 10) {   // ripples on the path
+        val cx = w * (0.3f + 0.4f * h(i, 7)); val cy = hgt * (0.7f + 0.28f * h(i, 8))
+        val pr = (t * 0.9f + h(i, 9)) % 1f
+        drawOval(Color(0x88C8D8E8).copy(alpha = 0.5f * (1f - pr)), Offset(cx - pr * 30f, cy - pr * 8f), Size(pr * 60f, pr * 16f), style = Stroke(1.4f))
     }
 }
 

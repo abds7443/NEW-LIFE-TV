@@ -67,6 +67,7 @@ sealed interface Screen {
     data object Settings : Screen
     data class Relax(val sleep: Boolean) : Screen
     data object Doctor : Screen
+    data object Gallery : Screen
 }
 
 /** A pending action waiting for the parental PIN (or the admin PIN when [admin]). */
@@ -503,6 +504,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun focus(e: MediaEntry) {
         focused = e
+        editTarget = e
         if (e.kind == ContentKind.LIVE) loadEpg(e, debounce = true)
     }
 
@@ -549,6 +551,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return if (pid == AllServers.ID) AllServers.unwrap(e) else pid to e
     }
 
+    // ---------------- names chosen by the user ----------------
+    private fun nameKey(e: MediaEntry) = ProfileStore.chKey(pid, e)
+    /** [e] with the name the user gave it (if any). */
+    fun named(e: MediaEntry): MediaEntry = ProfileStore.nameFor(nameKey(e))?.let { e.copy(title = it) } ?: e
+    /** Original server name of [e] (before renaming), shown in the rename window. */
+    fun catTitle(kind: ContentKind, c: Category): String = ProfileStore.nameFor(catKey(kind, c.id)) ?: c.title
+    fun renameEntry(e: MediaEntry, name: String) {
+        ProfileStore.setName(nameKey(e), name)
+        val (owner, inner) = ownerOf(e) ?: return
+        ProfileStore.renameInFavorites(owner, inner, name.ifBlank { e.title })
+        entriesKind?.let { k -> setEntries(k, rawEntries.map { if (it.id == e.id) it.copy(title = name.ifBlank { it.title }) else it }) }
+        toast = L.t("تم تغيير الاسم", "Renamed")
+    }
+    fun renameCategory(kind: ContentKind, c: Category, name: String) {
+        ProfileStore.setName(catKey(kind, c.id), name)
+        categories[kind] = categories[kind].orEmpty().toList()   // redraw
+        toast = L.t("تم تغيير اسم المجموعة", "Group renamed")
+    }
+
+    // ---------------- 16 favourite lists ----------------
+    fun favListName(i: Int): String = ProfileStore.settings.value.favListNames.getOrNull(i)?.takeIf { it.isNotBlank() }
+        ?: (L.t("المفضلة ", "Favorites ") + (i + 1))
+    fun renameFavList(i: Int, name: String) = ProfileStore.updateSettings { s ->
+        val l = (s.favListNames + List(16) { "" }).take(16).toMutableList(); l[i] = name.trim(); s.copy(favListNames = l)
+    }
+    fun favListsOf(e: MediaEntry): Set<Int> { val (o, inner) = ownerOf(e) ?: return emptySet(); return ProfileStore.favoriteLists(o, inner) }
+    fun toggleFavIn(e: MediaEntry, list: Int) {
+        val (owner, inner) = ownerOf(e) ?: return
+        val added = ProfileStore.toggleFavorite(owner, inner, list)
+        favKeys = favKeysFor(activeProfile?.id ?: owner)
+        toast = (if (added) L.t("أضيفت إلى: ", "Added to: ") else L.t("أزيلت من: ", "Removed from: ")) + favListName(list)
+    }
+
     fun toggleFav(e: MediaEntry) {
         val (owner, inner) = ownerOf(e) ?: return
         val added = ProfileStore.toggleFavorite(owner, inner)
@@ -567,7 +602,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun serverName(profileId: String): String = ProfileStore.profile(profileId)?.displayName() ?: "?"
 
     fun removeFavorite(f: Favorite) {
-        ProfileStore.toggleFavorite(f.profileId, f.entry)
+        ProfileStore.toggleFavorite(f.profileId, f.entry, f.list)
         activeProfile?.let { favKeys = favKeysFor(it.id) }
         toast = L.t("أزيلت من المفضلة", "Removed from favorites")
     }
@@ -1174,6 +1209,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var parental by mutableStateOf(ProfileStore.parental.value); private set
     var pinRequest by mutableStateOf<PinRequest?>(null)
     var itemMenu by mutableStateOf<MediaEntry?>(null)
+    /** Item under the yellow frame in the movie / series grids (target of ✏️ Edit). */
+    var editTarget by mutableStateOf<MediaEntry?>(null)
+    var renameEntryReq by mutableStateOf<MediaEntry?>(null)
+    var renameCatReq by mutableStateOf<Pair<ContentKind, Category>?>(null)
+    var favPickReq by mutableStateOf<MediaEntry?>(null)
     var categoryMenu by mutableStateOf<Pair<ContentKind, Category>?>(null)
     var appLocked by mutableStateOf(ProfileStore.settings.value.appLockEnabled)
     private val unlocked = HashSet<String>()
@@ -1181,7 +1221,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val pid: String get() = activeProfile?.id ?: ""
 
     private fun setEntries(kind: ContentKind, list: List<MediaEntry>) {
-        rawEntries = list
+        rawEntries = if (ProfileStore.names.value.isEmpty()) list else list.map { named(it) }
         entriesKind = kind
         entries = list.filter { visibleEntry(kind, it) }
     }

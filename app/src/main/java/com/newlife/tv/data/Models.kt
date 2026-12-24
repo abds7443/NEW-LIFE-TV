@@ -166,6 +166,12 @@ data class AppSettings(
     val fastZap: Boolean = true,
     /** Picture size kept for every channel (1 = 100%); < 1 shrinks for TVs that cut the edges. */
     val videoScale: Float = 1f,
+    /** Names of the 16 favourite lists ("" = default name) */
+    val favListNames: List<String> = emptyList(),
+    /** Info line at the bottom of the player (version, decoder, frames) */
+    val playerInfoLine: Boolean = true,
+    /** Picture brightness in the player: 0.3 … 1.0 (dims the picture), 1.0 = normal */
+    val videoBrightness: Float = 1f,
 )
 
 /** Something being watched: used for "continue watching" (movies, episodes) and "recently watched" channels. */
@@ -209,7 +215,8 @@ object AllServers {
     }
 }
 
-data class Favorite(val profileId: String = "", val entry: MediaEntry = MediaEntry())
+/** [list] = which of the 16 favourite lists (0..15) it belongs to. */
+data class Favorite(val profileId: String = "", val entry: MediaEntry = MediaEntry(), val list: Int = 0)
 
 data class ScheduledRecording(
     val id: String = UUID.randomUUID().toString(),

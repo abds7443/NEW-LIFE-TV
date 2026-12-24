@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -209,7 +210,8 @@ fun ItemMenuDialog(vm: MainViewModel) {
                     val mctx = androidx.compose.ui.platform.LocalContext.current
                     MenuRow(Icons.Filled.GridView, L.t("فتح في الشاشات المتعددة", "Open in multi-view")) { close(); vm.addToMultiView(mctx, e) }
                 }
-                MenuRow(Icons.Filled.Favorite, if (vm.isFav(e)) L.t("إزالة من المفضلة", "Remove from favorites") else L.t("إضافة إلى المفضلة", "Add to favorites")) { vm.toggleFav(e); close() }
+                MenuRow(Icons.Filled.Favorite, L.t("قوائم المفضلة (إضافة / إزالة)", "Favorite lists (add / remove)")) { close(); vm.favPickReq = e }
+                if (!adminHidden()) MenuRow(Icons.Filled.Edit, L.t("تغيير الاسم", "Rename")) { close(); vm.renameEntryReq = e }
                 val chLocked = vm.parental.locked.contains(ProfileStore.chKey(vm.activeProfile?.id ?: "", e))
                 MenuRow(if (chLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
                     if (chLocked) L.t("إلغاء قفل هذه القناة", "Unlock this item") else L.t("قفل هذه القناة", "Lock this item")) { close(); vm.toggleLockEntry(e) }
@@ -239,6 +241,7 @@ fun CategoryMenuDialog(vm: MainViewModel) {
                 MenuRow(if (locked) Icons.Filled.LockOpen else Icons.Filled.Lock,
                     if (locked) L.t("إلغاء قفل المجموعة", "Unlock group") else L.t("قفل المجموعة", "Lock group")) { close(); vm.toggleLockCategory(kind, c) }
                 if (c.id != IptvProvider.ALL) MenuRow(Icons.Filled.VisibilityOff, L.t("إخفاء المجموعة", "Hide group")) { close(); vm.hideCategory(kind, c) }
+                if (c.id != IptvProvider.ALL && !adminHidden()) MenuRow(Icons.Filled.Edit, L.t("تغيير اسم المجموعة", "Rename group")) { close(); vm.renameCatReq = kind to c }
             }
         },
         confirmButton = {},

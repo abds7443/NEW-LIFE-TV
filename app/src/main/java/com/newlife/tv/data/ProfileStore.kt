@@ -25,6 +25,8 @@ object ProfileStore {
     /** Movies / episodes in progress and recently watched channels (newest first). */
     val history = MutableStateFlow<List<WatchItem>>(emptyList())
     val reminders = MutableStateFlow<List<Reminder>>(emptyList())
+    /** Names chosen by the user: "server|kind|ch|id" or "server|kind|cat|id" -> new name. */
+    val names = MutableStateFlow<Map<String, String>>(emptyMap())
 
     @Synchronized
     fun init(ctx: Context) {
@@ -40,7 +42,15 @@ object ProfileStore {
         history.value = read("history", object : TypeToken<List<WatchItem>>() {}) ?: emptyList()
         reminders.value = (read("reminders", object : TypeToken<List<Reminder>>() {}) ?: emptyList())
             .filter { it.start > System.currentTimeMillis() - 3_600_000 }
+        names.value = read("names", object : TypeToken<Map<String, String>>() {}) ?: emptyMap()
         L.arabic = settings.value.arabic
+    }
+
+    // ---------------- names chosen by the user ----------------
+    fun nameFor(key: String): String? = names.value[key]
+    fun setName(key: String, name: String?) {
+        names.value = if (name.isNullOrBlank()) names.value - key else names.value + (key to name.trim())
+        write("names", names.value)
     }
 
     private fun <T> read(key: String, type: TypeToken<T>): T? {
@@ -150,12 +160,24 @@ object ProfileStore {
 
     fun isFavorite(profileId: String, e: MediaEntry) = favorites.value.any { it.profileId == profileId && key(it.entry) == key(e) }
 
-    fun toggleFavorite(profileId: String, e: MediaEntry): Boolean {
-        val exists = isFavorite(profileId, e)
-        favorites.value = if (exists) favorites.value.filterNot { it.profileId == profileId && key(it.entry) == key(e) }
-        else favorites.value + Favorite(profileId, e)
+    /** The favourite lists (0..15) [e] is in. */
+    fun favoriteLists(profileId: String, e: MediaEntry): Set<Int> =
+        favorites.value.filter { it.profileId == profileId && key(it.entry) == key(e) }.map { it.list }.toSet()
+
+    /** Adds to / removes from one list ([list] = null: removes from every list, or adds to list 1). */
+    fun toggleFavorite(profileId: String, e: MediaEntry, list: Int? = null): Boolean {
+        val same = { f: Favorite -> f.profileId == profileId && key(f.entry) == key(e) && (list == null || f.list == list) }
+        val exists = favorites.value.any(same)
+        favorites.value = if (exists) favorites.value.filterNot(same)
+        else favorites.value + Favorite(profileId, e, list ?: 0)
         write("favorites", favorites.value)
         return !exists
+    }
+
+    /** New name of a channel / movie shown in the favourites too. */
+    fun renameInFavorites(profileId: String, e: MediaEntry, title: String) {
+        favorites.value = favorites.value.map { if (it.profileId == profileId && key(it.entry) == key(e)) it.copy(entry = it.entry.copy(title = title)) else it }
+        write("favorites", favorites.value)
     }
 
     fun keyOf(e: MediaEntry) = key(e)
@@ -205,7 +227,7 @@ object ProfileStore {
                 p.copy(portalUrl = java.io.File(dir, p.portalUrl.substringAfterLast('/')).absolutePath) else p
             saveProfile(fixed); n++
         }
-        val merged = (favorites.value + b.favorites).distinctBy { it.profileId + key(it.entry) }
+        val merged = (favorites.value + b.favorites).distinctBy { it.profileId + key(it.entry) + "#" + it.list }
         favorites.value = merged
         write("favorites", merged)
         return n

@@ -181,7 +181,6 @@ fun SettingsContent(vm: MainViewModel) {
         Text(L.t("نتائج الفحص محفوظة في الجهاز وتبقى بعد التحديث. لا تُمسح إلا بزر star unorganized.",
             "Check results are saved on the device and survive updates. Only star unorganized erases them."), color = Palette.Text2, fontSize = 12.sp)
         Row(Modifier.padding(vertical = 6.dp)) { NButton("star unorganized " + L.t("(كل السيرفرات)", "(all servers)"), danger = true) { vm.confirmUnorganize = "all" } }
-        UnorganizeDialog(vm)
 
         if (!s.adminHidden) {
         VpnSection(vm)

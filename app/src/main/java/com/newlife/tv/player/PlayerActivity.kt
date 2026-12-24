@@ -262,6 +262,12 @@ class PlayerActivity : ComponentActivity() {
         // picture size chosen last time (e.g. 95% for TVs that cut the edges)
         container.scaleX = zoom
         container.scaleY = zoom
+        // picture brightness (TV boxes: the screen brightness cannot change over HDMI, so a dark layer dims the picture)
+        dimView = View(this).apply {
+            setBackgroundColor(Color.BLACK); isFocusable = false
+            alpha = 1f - ProfileStore.settings.value.videoBrightness.coerceIn(0.3f, 1f)
+        }
+        root.addView(dimView, FrameLayout.LayoutParams(-1, -1))
 
         // transparent layer that toggles the controls on tap (touch screens)
         // gestures: tap = controls, pinch = zoom, double tap = zoom 150%/100%,
@@ -318,6 +324,18 @@ class PlayerActivity : ComponentActivity() {
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun add(label: String, action: () -> Unit): Button = Button(this).apply {
             text = label; isAllCaps = false; textSize = 13f
+            // yellow frame = where the remote is (like the main screens)
+            setTextColor(Color.WHITE)
+            background = android.graphics.drawable.StateListDrawable().apply {
+                fun box(fill: Int, stroke: Int, w: Int) = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat(); setColor(fill); if (w > 0) setStroke(w, stroke)
+                }
+                addState(intArrayOf(android.R.attr.state_focused), box(0x66FFD54F, 0xFFFFC107.toInt(), dp(3)))
+                addState(intArrayOf(android.R.attr.state_pressed), box(0x88FFD54F.toInt(), 0xFFFFC107.toInt(), dp(3)))
+                addState(intArrayOf(), box(0x44FFFFFF, 0, 0))
+            }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            minHeight = dp(40); minimumHeight = dp(40)
             setOnClickListener { scheduleHide(); action() }
             buttons.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
         }
@@ -351,6 +369,14 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         add(L.t("🔊⏱ مزامنة الصوت", "🔊⏱ Audio sync")) { avSyncDialog() }
+        add("☀ −") { setVideoBrightness(-0.1f) }
+        add("☀ +") { setVideoBrightness(+0.1f) }
+        add(L.t("ℹ معلومات تشغيل/إغلاق", "ℹ Info on/off")) {
+            val on = !ProfileStore.settings.value.playerInfoLine
+            ProfileStore.updateSettings { it.copy(playerInfoLine = on) }
+            if (!on) dbg.visibility = View.GONE
+            showOsd(if (on) L.t("ℹ سطر المعلومات: يعمل", "ℹ Info line: on") else L.t("ℹ سطر المعلومات: مغلق", "ℹ Info line: off"))
+        }
         add(L.t("⚙ المزيد", "⚙ More")) { moreDialog() }
         add(L.t("خيارات", "Options")) { optionsDialog() }
         add(L.t("الجودة", "Quality")) { engine?.tracks(0) }
@@ -1062,7 +1088,7 @@ class PlayerActivity : ComponentActivity() {
                 if (r != null && r.isLive && isUhdTitle(r)) {
                     // 4K channels: what the player really does, for the first 40 s (photo for the Doctor)
                     val e = engine
-                    dbg.visibility = if (System.currentTimeMillis() - playStartedAt < 40_000) View.VISIBLE else View.GONE
+                    dbg.visibility = if (ProfileStore.settings.value.playerInfoLine && System.currentTimeMillis() - playStartedAt < 40_000) View.VISIBLE else View.GONE
                     dbg.text = "v${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()} • 4K • " +
                         (e?.stats()?.ifBlank { e.name } ?: L.t("لا مشغل", "no player")) +
                         (if (lastMsg.isNotBlank()) "\n" + lastMsg.take(120) else "")
@@ -1070,7 +1096,7 @@ class PlayerActivity : ComponentActivity() {
                     val e = engine
                     val pos = e?.position() ?: 0
                     if (pos > 5000) { dbg.visibility = View.GONE; shownMs = 120_000; delay(1000); continue }
-                    dbg.visibility = if (shownMs >= 8000) View.VISIBLE else View.GONE
+                    dbg.visibility = if (ProfileStore.settings.value.playerInfoLine && shownMs >= 8000) View.VISIBLE else View.GONE
                     dbg.text = "v${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}  •  " +
                         (e?.name ?: L.t("لا مشغل", "no player")) + "  •  " +
                         (if (e?.isPlaying() == true) "▶" else "⏸") + " ${pos / 1000}s  •  " +
@@ -1285,7 +1311,7 @@ class PlayerActivity : ComponentActivity() {
         val lbl = tsLabel ?: TextView(this).apply {
             setTextColor(0xFFFFFFFF.toInt()); textSize = 14f
             setBackgroundColor(0xAAB71C1C.toInt()); setPadding(dp(10), dp(4), dp(10), dp(4))
-        }.also { tsLabel = it; rootView.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = dp(8); marginStart = dp(8) }) }
+        }.also { tsLabel = it; rootView.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(16); marginEnd = dp(16) }) }
         lbl.visibility = View.VISIBLE
         tsJob?.cancel()
         tsJob = lifecycleScope.launch {
@@ -1760,6 +1786,16 @@ class PlayerActivity : ComponentActivity() {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
             showOsd(L.t("🔇 كتم الصوت", "🔇 Muted"))
         }
+    }
+
+    private lateinit var dimView: View
+
+    /** Picture brightness 30 % … 100 % (remembered for every channel). */
+    private fun setVideoBrightness(delta: Float) {
+        val b = (Math.round((ProfileStore.settings.value.videoBrightness + delta).coerceIn(0.3f, 1f) * 10) / 10f)
+        ProfileStore.updateSettings { it.copy(videoBrightness = b) }
+        dimView.alpha = 1f - b
+        showOsd("☀ " + L.t("إضاءة الصورة ", "Picture brightness ") + "${(b * 100).toInt()}%")
     }
 
     private fun adjustBrightness(delta: Float) {

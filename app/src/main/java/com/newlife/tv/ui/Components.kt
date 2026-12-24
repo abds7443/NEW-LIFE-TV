@@ -77,6 +77,8 @@ object Palette {
     val Text2 = Color(0xFF9AA4B8)
     val Danger = Color(0xFFFF5A5F)
     val Rec = Color(0xFFFF3B3B)
+    /** The chosen item (green); the yellow frame [Gold] only shows where the remote is now. */
+    val Sel = Color(0xFF2ECC71)
 }
 
 @Composable
@@ -128,8 +130,9 @@ fun Modifier.tvClick(
             focused = f
         }
         .clip(shape)
-        .background(if (focused) Palette.Surface2 else if (selected) Palette.Surface2.copy(alpha = 0.6f) else Color.Transparent)
-        .border(2.dp, if (focused) Palette.Gold else Color.Transparent, shape)
+        .background(if (selected) Palette.Sel.copy(alpha = if (focused) 0.30f else 0.18f) else if (focused) Palette.Surface2 else Color.Transparent)
+        // yellow = where the remote is, green = the chosen item
+        .border(if (focused) 3.dp else 2.dp, if (focused) Palette.Gold else if (selected) Palette.Sel else Color.Transparent, shape)
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
 }
 
