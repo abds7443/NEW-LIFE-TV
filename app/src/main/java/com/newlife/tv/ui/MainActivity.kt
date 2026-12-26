@@ -46,6 +46,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ProfileStore.init(this)
+        // menus at the screen's highest refresh rate (120 / 144 Hz phones and tablets)
+        if (ProfileStore.settings.value.motionMode != "off") com.newlife.tv.player.Refresh.maxForUi(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {

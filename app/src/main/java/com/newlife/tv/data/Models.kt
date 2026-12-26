@@ -127,6 +127,8 @@ data class AppSettings(
     val tunnelUhd: Boolean = false,
     /** Switch the HDMI output to the video's resolution (4K) while playing */
     val autoFrameRate: Boolean = false,
+    /** Motion: "match" (screen Hz = multiple of the video fps), "max" (highest Hz always), "off" */
+    val motionMode: String = "match",
     /** When the app's players show no picture: open the external players one after the other by itself */
     val autoExternal: Boolean = false,
     /** Touch gestures in the player (tap, double tap seek, swipe volume / brightness) */

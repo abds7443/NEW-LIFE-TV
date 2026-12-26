@@ -470,6 +470,9 @@ private fun DeviceSection(s: AppSettings, ctx: android.content.Context, update: 
         val yn = listOf(true to L.t("نعم", "Yes"), false to L.t("لا", "No"))
         ChoiceRow(L.t("4K / 8K بالمسار المباشر للصورة (Tunneling)", "4K / 8K through the direct video path (tunneling)"), yn, s.tunnelUhd) { v -> update { it.copy(tunnelUhd = v) } }
         ChoiceRow(L.t("تحويل خرج HDMI إلى دقة الفيديو (4K) أثناء التشغيل", "Switch HDMI output to the video resolution (4K)"), yn, s.autoFrameRate) { v -> update { it.copy(autoFrameRate = v) } }
+        ChoiceRow(L.t("🎞 حركة سلسة (تردد الشاشة حسب الفيديو)", "🎞 Smooth motion (screen Hz from the video)"),
+            listOf("match" to L.t("مطابقة الفيديو", "Match video"), "max" to L.t("أعلى تردد", "Highest Hz"), "off" to L.t("إيقاف", "Off")),
+            s.motionMode) { v -> update { it.copy(motionMode = v) } }
         ChoiceRow(L.t("لمس الشاشة في المشغل (نقرتان للتقديم، سحب للصوت والإضاءة)", "Touch controls in the player"), yn, s.touchGestures) { v -> update { it.copy(touchGestures = v) } }
         ChoiceRow(L.t("فتح المشغلات الخارجية تلقائياً إذا لم تظهر الصورة", "Open external players by themselves when there is no picture"), yn, s.autoExternal) { v -> update { it.copy(autoExternal = v) } }
     }

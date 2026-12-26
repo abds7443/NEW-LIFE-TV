@@ -149,6 +149,10 @@ class PlayerActivity : ComponentActivity() {
         fun decoderInfo(): String = ""
         /** One short line: frames drawn / dropped (shown on screen for 4K channels). */
         fun stats(): String = ""
+        /** Frame rate written in the stream (0 = unknown). */
+        fun sourceFps(): Float = 0f
+        /** Pictures drawn so far (-1 = this player cannot count them). */
+        fun framesCount(): Int = -1
     }
 
     /** What is being watched (movies / episodes: resume position; channels: recently watched). */
@@ -539,6 +543,7 @@ class PlayerActivity : ComponentActivity() {
             onEngineError("${e.name}: ${t.message ?: t.javaClass.simpleName}", containerIssue = false)
             return
         }
+        startFpsMatch()
         startJob?.cancel()
         startJob = lifecycleScope.launch {
             val wait = if (isLive) START_TIMEOUT_MS else START_TIMEOUT_MS + 5_000
@@ -994,6 +999,48 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private var modeSwitched = false
+    private var fpsJob: Job? = null
+    /** Shown in the info line: "25 fps • 50 Hz". */
+    private var motionLabel = ""
+
+    /**
+     * Smooth motion: read (or count) the video's frame rate, then run the screen at the highest
+     * exact multiple of it (25 → 50 Hz, 30 → 60 Hz, 24 → 120/144 Hz). Every real frame is shown
+     * for the same time, so 25 / 30 fps channels no longer judder. Settings → Player: "Motion".
+     */
+    private fun startFpsMatch() {
+        fpsJob?.cancel()
+        motionLabel = ""
+        val mode = ProfileStore.settings.value.motionMode
+        if (mode == "off" || Build.VERSION.SDK_INT < 23) return
+        fpsJob = lifecycleScope.launch {
+            delay(2500)
+            val e = engine ?: return@launch
+            var fps = Refresh.normalize(e.sourceFps())
+            if (fps <= 0f) {
+                // not written in the stream (most TS channels): count the pictures drawn for 3 s
+                var a = -1
+                repeat(10) { if (a < 0) { a = e.framesCount(); if (a <= 0) { a = -1; delay(1000) } } }
+                if (a > 0) {
+                    val t0 = System.currentTimeMillis()
+                    delay(3000)
+                    if (engine !== e) return@launch
+                    val b = e.framesCount()
+                    fps = Refresh.normalize((b - a) * 1000f / (System.currentTimeMillis() - t0).coerceAtLeast(1))
+                }
+            }
+            if (engine !== e) return@launch
+            val hz = Refresh.forVideo(this@PlayerActivity, fps, max = mode == "max")
+            delay(if (hz != null) 1500 else 0)
+            val now = Refresh.currentHz(this@PlayerActivity)
+            motionLabel = (if (fps > 0f) "${trimFps(fps)} fps • " else "") + "${now.toInt()} Hz"
+            com.newlife.tv.data.ErrorLog.log("player", "Motion: video ${trimFps(fps)} fps, screen ${now} Hz (${mode})")
+            if (hz != null) showOsd("🎞 " + L.t("حركة سلسة: ", "Smooth motion: ") + motionLabel)
+            updateInfo()
+        }
+    }
+
+    private fun trimFps(f: Float) = if (f == f.toInt().toFloat()) f.toInt().toString() else String.format(java.util.Locale.US, "%.2f", f)
 
     /**
      * Many boxes run their screen at 1080p; on some (Allwinner) a 4K/8K picture is then not shown
@@ -1359,6 +1406,7 @@ class PlayerActivity : ComponentActivity() {
             num + (req?.title ?: e?.title ?: ""),
             nowProgram.takeIf { it.isNotBlank() },
             qualityLabel.takeIf { it.isNotBlank() },
+            motionLabel.takeIf { it.isNotBlank() }?.let { "🎞 $it" },
             pos,
             eng?.name,
             if (recordingId != null) "● REC" else null,
@@ -2236,6 +2284,8 @@ class PlayerActivity : ComponentActivity() {
             } catch (t: Throwable) { bmp.recycle(); cb(null) }
         }
         fun framesDrawn(): Int = p?.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount } ?: 0
+        override fun sourceFps(): Float = p?.videoFormat?.frameRate?.takeIf { it > 0f } ?: 0f
+        override fun framesCount(): Int = if (p?.videoDecoderCounters == null) -1 else framesDrawn()
         override fun stats(): String {
             val c = p?.videoDecoderCounters ?: return "ExoPlayer${if (tunneled) " (direct)" else ""} • " + L.t("لا فاك ترميز بعد", "no decoder yet")
             c.ensureUpdated()
@@ -2318,7 +2368,10 @@ class PlayerActivity : ComponentActivity() {
             "--avcodec-skiploopfilter=1",
             "--audio-time-stretch",
             "--no-stats",
-        ))
+        ).apply {
+            // interlaced channels (1080i / 576i): one picture per field = 50 / 60 real pictures a second
+            if (ProfileStore.settings.value.motionMode != "off") { add("--deinterlace=-1"); add("--deinterlace-mode=yadif2x") }
+        })
         private val mp = MediaPlayer(libVlc)
         private var attached = false
         private var pfd: ParcelFileDescriptor? = null
@@ -2405,6 +2458,10 @@ class PlayerActivity : ComponentActivity() {
             val t = runCatching { mp.currentVideoTrack }.getOrNull() ?: return 0 to 0
             return t.width to t.height
         }
+        override fun sourceFps(): Float = runCatching {
+            val t = mp.currentVideoTrack ?: return 0f
+            if (t.frameRateDen > 0) t.frameRateNum.toFloat() / t.frameRateDen else 0f
+        }.getOrDefault(0f)
 
         override fun tracks(kind: Int) {
             if (kind == 0) {
